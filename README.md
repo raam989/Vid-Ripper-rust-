@@ -1,5 +1,7 @@
 # Vid-Ripper
 
+(HUN below)
+
 A simple video and music downloader for Mac, Windows and Linux. Paste a link, pick the
 quality, and the app does the rest. Built on [yt-dlp](https://github.com/yt-dlp/yt-dlp),
 [FFmpeg](https://ffmpeg.org) and [mpv](https://mpv.io), with an interface in English,
