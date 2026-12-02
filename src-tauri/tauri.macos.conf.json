@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "resources": {
+      "binaries/media/": "media/"
+    },
+    "macOS": {
+      "minimumSystemVersion": "15.0"
+    }
+  }
+}

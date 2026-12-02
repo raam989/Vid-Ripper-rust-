@@ -39,12 +39,13 @@ history and the password of the earlier Python version carry over.
 
 Get the latest version from the [Releases page](../../releases/latest).
 
-**Mac** (Apple Silicon)
+**Mac** (Apple Silicon, macOS 15 or newer)
 1. Download `Vid-Ripper-…-Mac.dmg` (or `-Mac.zip`) and `install_mac.sh` into your Downloads folder.
 2. Open Terminal and run `bash ~/Downloads/install_mac.sh`. It copies the app to
    Applications and removes the quarantine flag, so macOS lets the unsigned app start.
    If you already dragged the app to Applications from the dmg, run it anyway.
-3. Install FFmpeg and mpv with [Homebrew](https://brew.sh): `brew install ffmpeg mpv`.
+
+FFmpeg and mpv are included, nothing else needs to be installed.
 
 **Windows** (64-bit)
 - `Vid-Ripper-…-Windows-Setup.exe` installs the app, or
@@ -65,10 +66,13 @@ Needed: [Node.js](https://nodejs.org) 22, [Rust](https://rustup.rs), and the
 
 ```
 npm ci
-node scripts/fetch-tools.mjs   # downloads yt-dlp, deno, and on Windows and Linux ffmpeg and mpv
+node scripts/fetch-tools.mjs   # downloads yt-dlp, deno, ffmpeg and mpv
 npm run tauri dev              # start for development
 npx tauri build                # build the package
 ```
+
+On a Mac, run `brew install ffmpeg mpv dylibbundler` first: `fetch-tools.mjs` copies FFmpeg
+and mpv with their libraries from [Homebrew](https://brew.sh) into the app.
 
 Tests: `npm test`, `npm run check` and `cd src-tauri && cargo test`.
 
@@ -126,12 +130,13 @@ Python változat beállításai, előzményei és jelszava átjönnek.
 
 A legfrissebb változat a [Releases oldalon](../../releases/latest) van.
 
-**Mac** (Apple Silicon)
+**Mac** (Apple Silicon, macOS 15 vagy újabb)
 1. Töltsd le a `Vid-Ripper-…-Mac.dmg` (vagy `-Mac.zip`) és az `install_mac.sh` fájlt a Letöltések mappába.
 2. A Terminálban futtasd: `bash ~/Downloads/install_mac.sh`. Ez bemásolja az appot az
    Alkalmazások közé, és leveszi róla a karantén jelölést, így a macOS elindítja az
    aláírás nélküli appot. Ha az appot már áthúztad a dmg-ből, akkor is futtasd le.
-3. Az FFmpeg és az mpv a [Homebrew](https://brew.sh)-val telepíthető: `brew install ffmpeg mpv`.
+
+Az FFmpeg és az mpv benne van, mást nem kell telepíteni.
 
 **Windows** (64 bites)
 - A `Vid-Ripper-…-Windows-Setup.exe` telepíti az appot, vagy

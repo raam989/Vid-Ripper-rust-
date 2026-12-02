@@ -2,6 +2,8 @@
 // "licenses" folder in the finished app). Runs in the build after fetch-tools.mjs.
 // LICENSE.txt, THIRD_PARTY_LICENSES.md, licenses/*.txt: from the repo
 // ffmpeg-LICENSE.txt: from the ffmpeg package (fetch-tools.mjs puts it into binaries)
+//   mpv-LICENSE.txt, mac-media-libraries.txt: Mac only, the Homebrew mpv's license and the list of
+//     bundled libraries (also from fetch-tools.mjs)
 // rust-crates.txt: name, version and license of every Rust crate included, with its own license
 //   files (with the copyright notices); identical texts only once
 // npm-packages.txt: the same for the UI's JavaScript packages
@@ -20,8 +22,10 @@ mkdirSync(out, { recursive: true });
 copyFileSync(join(root, "LICENSE"), join(out, "LICENSE.txt"));
 copyFileSync(join(root, "THIRD_PARTY_LICENSES.md"), join(out, "THIRD_PARTY_LICENSES.md"));
 for (const f of readdirSync(join(root, "licenses"))) copyFileSync(join(root, "licenses", f), join(out, f));
-const ffLic = join(root, "src-tauri", "binaries", "ffmpeg-LICENSE.txt");
-if (existsSync(ffLic)) copyFileSync(ffLic, join(out, "ffmpeg-LICENSE.txt"));
+for (const f of ["ffmpeg-LICENSE.txt", "mpv-LICENSE.txt", "mac-media-libraries.txt"]) {
+  const src = join(root, "src-tauri", "binaries", f);
+  if (existsSync(src)) copyFileSync(src, join(out, f));
+}
 
 // license files in a package folder (LICENSE, LICENSE-MIT, COPYING, NOTICE ...)
 const LICENSE_FILE = /^(licen[cs]e|copying|notice|copyright|unlicense)([-_.].*)?$/i;

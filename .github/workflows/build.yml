@@ -20,7 +20,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-22.04]
+        # A fixed macOS: the bundled ffmpeg and mpv come from the runner's Homebrew, which builds for
+        # the runner's macOS. That is the minimum supported macOS (tauri.macos.conf.json
+        # minimumSystemVersion: 15.0); if GitHub retires the macos-15 runner, raise both.
+        os: [macos-15, windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -51,6 +54,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
             librsvg2-dev libssl-dev patchelf libfuse2 file unzip libtinfo5 xvfb mpv
+
+      # ffmpeg, ffprobe and mpv for the Mac package (fetch-tools.mjs gathers them with their
+      # libraries, using dylibbundler)
+      - name: Mac dependencies (Homebrew)
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
+        run: |
+          brew install ffmpeg mpv dylibbundler
+          ffmpeg -version | head -1; mpv --version | head -1
 
       - name: Version
         id: ver
@@ -139,9 +153,9 @@ jobs:
           fi
           ls -la out
 
-      # The built app checks that the bundled tools (yt-dlp, deno, and on Windows and Linux ffmpeg,
-      # ffprobe, mpv) are there and start; then that the licenses are there. With a temporary data
-      # folder, so nothing is left next to the package.
+      # The built app checks that the bundled tools (yt-dlp, deno, ffmpeg, ffprobe, mpv) are there
+      # and start; then that the licenses are there. With a temporary data folder, so nothing is
+      # left next to the package.
       - name: Self-test of the built app
         shell: bash
         run: |
@@ -163,7 +177,9 @@ jobs:
             Windows) LIC="port/$PREFIX/licenses" ;;
             *) LIC="lin/$PREFIX/licenses" ;;
           esac
-          for f in LICENSE.txt THIRD_PARTY_LICENSES.md rust-crates.txt npm-packages.txt GPL-3.0.txt; do
+          FILES="LICENSE.txt THIRD_PARTY_LICENSES.md rust-crates.txt npm-packages.txt GPL-3.0.txt"
+          [ "$RUNNER_OS" = "macOS" ] && FILES="$FILES ffmpeg-LICENSE.txt mpv-LICENSE.txt mac-media-libraries.txt"
+          for f in $FILES; do
             [ -s "$LIC/$f" ] || { echo "missing from the licenses: $f"; exit 1; }
           done
           echo "licenses: OK ($(ls "$LIC" | wc -l) files)"

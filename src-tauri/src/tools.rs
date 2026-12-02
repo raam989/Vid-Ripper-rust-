@@ -35,15 +35,23 @@ pub fn plain_path(path: PathBuf) -> PathBuf {
     }
 }
 
-/// The app's own folders (where bundled tools are): the resource folder, the exe folder and the
-/// "tools" folder next to the exe (the Windows portable build keeps the tools there, so the app
-/// folder has only one .exe: the one that starts the app).
+/// The app's own folders (where bundled tools are): the resource folder, its "media" folder (on
+/// Mac ffmpeg, ffprobe and mpv with their shared libraries), the exe folder and the "tools"
+/// folder next to the exe (the Windows portable build keeps the tools there, so the app folder
+/// has only one .exe: the one that starts the app).
 fn bundle_dirs() -> Vec<PathBuf> {
     let exe = exe_dir();
-    RESOURCE_DIR.get().cloned().into_iter().chain(exe.clone()).chain(exe.map(|d| d.join("tools"))).collect()
+    let res = RESOURCE_DIR.get().cloned();
+    res.clone()
+        .into_iter()
+        .chain(res.map(|d| d.join("media")))
+        .chain(exe.clone())
+        .chain(exe.map(|d| d.join("tools")))
+        .collect()
 }
 
-/// System folders: Homebrew on Mac (an app started from Finder does not see it in PATH), and PATH.
+/// System folders: Homebrew on Mac (an app started from Finder does not see it in PATH; only a
+/// fallback next to the bundled ffmpeg and mpv, e.g. during development), and PATH.
 fn system_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if cfg!(target_os = "macos") {
@@ -77,13 +85,20 @@ pub fn find_bundled(name: &str) -> Option<PathBuf> {
 }
 
 /// mpv. On Linux the system one is preferred (it matches the system's graphics drivers), the
-/// bundled one is a fallback; on Windows the bundled one; on Mac it comes from Homebrew.
+/// bundled one is a fallback; on Windows and Mac the bundled one (if missing, the system one).
 pub fn find_mpv() -> Option<PathBuf> {
     if cfg!(target_os = "linux") {
         find_in(system_dirs(), "mpv").or_else(|| find_bundled("mpv"))
     } else {
         find("mpv")
     }
+}
+
+/// The Vulkan driver manifest of a bundled mpv (on Mac media/vulkan/MoltenVK_icd.json, made by
+/// fetch-tools.mjs), if that mpv has one next to it; None for a system mpv.
+pub fn bundled_vulkan_driver(mpv: &Path) -> Option<PathBuf> {
+    let icd = mpv.parent()?.join("vulkan").join("MoltenVK_icd.json");
+    icd.is_file().then_some(icd)
 }
 
 /// Remembered versions and capabilities per path (yt-dlp and deno versions share one table, their

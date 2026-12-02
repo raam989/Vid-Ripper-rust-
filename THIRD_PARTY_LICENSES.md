@@ -13,6 +13,17 @@ its own license. The license texts are in this `licenses` folder.
 | yt-dlp (the "onedir" build, with Python, curl_cffi, certifi, websockets and other components) | The Unlicense (public domain); its bundled components are listed with their licenses in `tools/yt-dlp/_internal/THIRD_PARTY_LICENSES.txt` (Mac: inside the app, `Contents/Resources/yt-dlp/_internal/`) | https://github.com/yt-dlp/yt-dlp |
 | Deno (the JavaScript runtime yt-dlp uses for YouTube) | MIT (`deno-LICENSE.txt`) | https://github.com/denoland/deno |
 
+## Mac package only
+
+| Component | License | Source |
+|---|---|---|
+| FFmpeg (ffmpeg, ffprobe and the libav* libraries), built by Homebrew | GPL-3.0 or later (`GPL-3.0.txt`, and `ffmpeg-LICENSE.txt` from the package) | https://formulae.brew.sh/formula/ffmpeg and https://ffmpeg.org/download.html |
+| mpv, built by Homebrew | GPL-2.0 or later and LGPL-2.1 or later (`GPL-2.0.txt`, `mpv-LICENSE.txt` from the package) | https://formulae.brew.sh/formula/mpv and https://github.com/mpv-player/mpv |
+| MoltenVK (the Vulkan driver mpv draws the picture with) and the Vulkan loader | Apache-2.0 (`Apache-2.0.txt`) | https://github.com/KhronosGroup/MoltenVK and https://github.com/KhronosGroup/Vulkan-Loader |
+| The other libraries FFmpeg and mpv need (codecs such as x264, x265, dav1d, libvpx, and libass, FreeType, HarfBuzz, LuaJIT, OpenSSL and others), built by Homebrew | Each under its own license; the full list with versions and licenses is in `mac-media-libraries.txt` | https://formulae.brew.sh (each package's page links its source) |
+
+These are in the app at `Contents/Resources/media`.
+
 ## Windows package only
 
 | Component | License | Source |
@@ -31,9 +42,6 @@ The Windows app uses Microsoft Edge WebView2, which is part of Windows and is no
 | FFmpeg (ffmpeg, ffprobe), static build by BtbN | GPL-3.0 (`GPL-3.0.txt`, and `ffmpeg-LICENSE.txt` from the build) | https://github.com/BtbN/FFmpeg-Builds |
 | mpv and its libraries, from Ubuntu 22.04 | GPL-2.0 or later (`GPL-2.0.txt`) | `apt source mpv` on Ubuntu 22.04, or https://packages.ubuntu.com/jammy/mpv |
 | WebKitGTK, GTK and the other shared libraries copied into the AppImage by linuxdeploy | LGPL-2.1 or later (`LGPL-2.1.txt`) and their respective licenses, as packaged by Ubuntu 22.04 | https://packages.ubuntu.com/jammy/ |
-
-The Mac package does not contain FFmpeg or mpv. On a Mac they are installed separately,
-for example with Homebrew (`brew install ffmpeg mpv`).
 
 FFmpeg, mpv, yt-dlp and Deno run as separate programs; Vid-Ripper only starts them. The
 exact source code of the bundled FFmpeg and mpv builds is available from the links above.

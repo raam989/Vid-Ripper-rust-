@@ -43,15 +43,16 @@ pub fn run(resource_dir: Option<&Path>) -> i32 {
     if let Some(dir) = resource_dir {
         say!("erőforrások: {}", dir.display());
     }
-    // what is bundled must be present; the rest (mpv and ffmpeg on Mac) comes from the system
-    let bundled_media = cfg!(any(windows, target_os = "linux"));
+    // what is in the package must be there: ffmpeg, ffprobe and mpv on every system (on Mac in
+    // Contents/Resources/media)
+    let bundled_media = true;
     let checks: [(&str, &str, bool); 6] = [
         ("yt-dlp", "--version", true),
         ("deno", "--version", true),
         ("ffmpeg", "-version", bundled_media),
         ("ffprobe", "-version", bundled_media),
         ("mpv", "--version", false),
-        // on Windows and Linux mpv is bundled too (on Linux the system one is preferred)
+        // mpv is in the package too (on Linux the system one is preferred)
         ("mpv (csomagolt)", "--version", bundled_media),
     ];
     let mut failed = false;
@@ -60,6 +61,9 @@ pub fn run(resource_dir: Option<&Path>) -> i32 {
             "yt-dlp" => tools::find_ytdlp(),
             "mpv" => tools::find_mpv(),
             "mpv (csomagolt)" => tools::find_bundled("mpv"),
+            // check the bundled one: the build machine may have its own (Homebrew on Mac), which
+            // would hide a tool missing from the package
+            "ffmpeg" | "ffprobe" => tools::find_bundled(name),
             _ => tools::find(name),
         };
         let line = match &path {

@@ -261,7 +261,13 @@ pub fn play(
     args.push(format!("--input-ipc-server={ipc}"));
     args.push("--".into());
     args.push(opts.path.into());
-    let mut child = quiet_command(&mpv.to_string_lossy())
+    let mut cmd = quiet_command(&mpv.to_string_lossy());
+    // the bundled mpv's Vulkan driver is in the package (on Mac, gathered from Homebrew); the
+    // Vulkan loader would only look in the system folders
+    if let Some(icd) = tools::bundled_vulkan_driver(&mpv) {
+        cmd.env("VK_DRIVER_FILES", &icd).env("VK_ICD_FILENAMES", &icd);
+    }
+    let mut child = cmd
         .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

@@ -6,17 +6,20 @@
 //     is bundled as a Tauri "resource".
 // deno: on every system (yt-dlp needs a JavaScript runtime for YouTube, deno is the recommended
 //   one; without it YouTube downloads run in a legacy mode and formats may be missing)
-// ffmpeg, ffprobe: on Windows and Linux (on Mac from Homebrew: brew install ffmpeg)
+// ffmpeg, ffprobe: on Windows and Linux from ready-made builds (see below); on Mac together with
+//   mpv from the build machine's Homebrew (see collectMacMedia).
 // mpv: on Windows (shinchiro/mpv-winbuild-cmake, + vulkan-1.dll if missing) and on Linux (the
 //   system mpv with its libraries, via linuxdeploy; first: sudo apt install mpv). Both go to
-//   src-tauri/binaries/mpv/ (Tauri "resource"). Not bundled on Mac: brew install mpv
+//   src-tauri/binaries/mpv/ (Tauri "resource"). On Mac: the build machine's Homebrew ffmpeg,
+//   ffprobe and mpv with their libraries (dylibbundler), in src-tauri/binaries/media/ (Tauri
+//   "resource", Contents/Resources/media in the app). First: brew install ffmpeg mpv dylibbundler
 // Usage: node scripts/fetch-tools.mjs [--force] [--ytdlp-version=2024.03.10]
 // --ytdlp-version: an older yt-dlp release (for testing the updater; default: the latest)
 // Files go to src-tauri/binaries/ as <name>-<target-triple>[.exe], as Tauri externalBin expects.
 // The GitHub Actions build runs the same script.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -102,7 +105,7 @@ function findFile(dir, name) {
 }
 
 async function fetchFfmpeg() {
-  if (mac) return console.log("Mac: az ffmpeg a Homebrew-ból jön (brew install ffmpeg)");
+  if (mac) return; // on Mac collectMacMedia gathers it (sharing its libraries with mpv)
   if (["ffmpeg", "ffprobe"].every((n) => existsSync(target(n))) && !force) return console.log("megvan: ffmpeg, ffprobe");
   let url, sumUrl, archive;
   if (win) {
@@ -173,8 +176,8 @@ function apiHeaders() {
 }
 
 async function fetchMpv() {
+  if (mac) return collectMacMedia();
   const dir = join(outDir, "mpv");
-  if (mac) return console.log("Mac: az mpv a Homebrew-ból jön (brew install mpv)");
   if (existsSync(dir) && !force) return console.log("megvan:", dir);
   rmSync(dir, { recursive: true, force: true });
   if (win) return fetchMpvWindows(dir);
@@ -255,6 +258,164 @@ async function collectMpvLinux(dir) {
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+}
+
+// ---------- Mac: ffmpeg, ffprobe, mpv from Homebrew ----------
+// There is no reliable ready-made Mac build (mpv has no official Mac package), so they come from
+// the build machine's Homebrew, like the apt package on Linux. The three programs go to
+// src-tauri/binaries/media/, their libraries (dylib) to media/lib: dylibbundler copies them and
+// rewrites their paths (@executable_path/lib/...), so the app runs without Homebrew. ffmpeg and
+// mpv share the libav* libraries, which are bundled once. Homebrew builds for the build
+// machine's macOS, which sets the minimum supported macOS (see checkMacMinimum).
+const MAC_MEDIA = ["ffmpeg", "ffprobe", "mpv"];
+
+function sh(cmd, args) {
+  return execFileSync(cmd, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+}
+
+// whether the file is Mach-O (program or dylib); the lib folder may hold other files
+function isMachO(path) {
+  const head = readFileSync(path).subarray(0, 4).toString("hex");
+  return ["cffaedfe", "cefaedfe", "cafebabe"].includes(head);
+}
+
+function collectMacMedia() {
+  const dir = join(outDir, "media");
+  if (MAC_MEDIA.every((n) => existsSync(join(dir, n))) && !force) return console.log("megvan:", dir);
+  let prefix;
+  try {
+    prefix = sh("brew", ["--prefix"]).trim();
+    sh("sh", ["-c", "command -v dylibbundler"]);
+  } catch {
+    throw new Error("Macen a csomagoláshoz Homebrew kell, és benne: brew install ffmpeg mpv dylibbundler");
+  }
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(join(dir, "lib"), { recursive: true });
+  for (const name of MAC_MEDIA) {
+    const link = join(prefix, "bin", name);
+    if (!existsSync(link)) throw new Error(`nincs ${name} a Homebrew-ban: brew install ffmpeg mpv`);
+    copyFileSync(realpathSync(link), join(dir, name));
+    chmodSync(join(dir, name), 0o755);
+  }
+  // dylibbundler copies the dependencies of each program (recursively) to lib; it would ask
+  // about a library it cannot find, so its input is empty (it fails instead of waiting)
+  const args = ["-b", "-of", "-d", join(dir, "lib"), "-p", "@executable_path/lib/", "-s", join(prefix, "lib")];
+  for (const name of MAC_MEDIA) args.push("-x", join(dir, name));
+  execFileSync("dylibbundler", args, { stdio: ["ignore", "ignore", "inherit"] });
+  addMoltenVk(dir, prefix);
+  const files = [...readdirSync(join(dir, "lib")).map((f) => join(dir, "lib", f)), ...MAC_MEDIA.map((n) => join(dir, n))]
+    .filter((p) => statSync(p).isFile() && isMachO(p));
+  for (const f of files) chmodSync(f, 0o755);
+  checkMacSelfContained(files, prefix);
+  // rewriting the paths breaks the signature: re-sign (ad hoc), or they do not start on Apple
+  // Silicon. Libraries first, then the programs.
+  for (const f of files) execFileSync("codesign", ["--force", "--sign", "-", f], { stdio: "ignore" });
+  for (const name of MAC_MEDIA) {
+    const flag = name === "mpv" ? "--version" : "-version";
+    console.log("kész:", name, sh(join(dir, name), [flag]).split("\n")[0]);
+  }
+  console.log(`kész: ${dir} (${files.length - MAC_MEDIA.length} könyvtár)`);
+  checkMacMinimum(files);
+  writeMacLicenses(dir, prefix);
+}
+
+// The Vulkan driver (MoltenVK): mpv draws (gpu-next) through Vulkan, but the Vulkan loader
+// loads the driver at run time from a manifest (icd.json), so dylibbundler does not see it. It
+// is copied with its manifest (media/vulkan/MoltenVK_icd.json, with a relative library path);
+// the app passes it in VK_DRIVER_FILES when it starts mpv (player.rs).
+function addMoltenVk(dir, prefix) {
+  const lib = join(prefix, "lib", "libMoltenVK.dylib");
+  const icd = join(prefix, "etc", "vulkan", "icd.d", "MoltenVK_icd.json");
+  if (!existsSync(lib) || !existsSync(icd)) throw new Error("nincs MoltenVK a Homebrew-ban (az mpv függősége): brew install molten-vk");
+  const dest = join(dir, "lib", "libMoltenVK.dylib");
+  copyFileSync(realpathSync(lib), dest);
+  chmodSync(dest, 0o755);
+  sh("install_name_tool", ["-id", "@executable_path/lib/libMoltenVK.dylib", dest]);
+  const json = JSON.parse(readFileSync(icd, "utf8"));
+  json.ICD.library_path = "../lib/libMoltenVK.dylib";
+  mkdirSync(join(dir, "vulkan"), { recursive: true });
+  writeFileSync(join(dir, "vulkan", "MoltenVK_icd.json"), JSON.stringify(json, null, 4) + "\n");
+}
+
+// No file may refer to Homebrew (or any place that may be missing on the user's Mac): /usr/lib
+// and /System are part of macOS, everything else must be inside the package. Search paths
+// (LC_RPATH) into Homebrew, and duplicate ones, are removed.
+function checkMacSelfContained(files, prefix) {
+  const bad = [];
+  for (const f of files) {
+    const own = f.split("/").pop();
+    const deps = sh("otool", ["-L", f]).split("\n").slice(1).map((l) => l.trim().split(" (")[0]).filter(Boolean);
+    for (const d of deps) {
+      if (d.startsWith("/usr/lib/") || d.startsWith("/System/") || d.startsWith("@executable_path/lib/")) continue;
+      if (f.includes("/lib/") && d.split("/").pop() === own) continue; // the library's own id
+      bad.push(`${f}: ${d}`);
+    }
+    const rpaths = [...sh("otool", ["-l", f]).matchAll(/cmd LC_RPATH\n\s+cmdsize \d+\n\s+path (.+?) \(offset/g)].map((m) => m[1]);
+    // dylibbundler adds its path once per dependency; dyld aborts on a duplicate path
+    // ("duplicate LC_RPATH"), so only one is kept
+    const seen = new Set();
+    for (const r of rpaths) {
+      if (seen.has(r) || r.startsWith(prefix) || r.startsWith("/usr/local") || r.startsWith("/opt/")) {
+        sh("install_name_tool", ["-delete_rpath", r, f]);
+      } else seen.add(r);
+    }
+  }
+  if (bad.length) throw new Error("a csomagolt programok még a gép könyvtáraira hivatkoznak:\n" + bad.join("\n"));
+}
+
+// Homebrew builds for the build machine's macOS; the programs would not start on an older one.
+// The highest "minos" (minimum macOS) must not exceed minimumSystemVersion in
+// tauri.macos.conf.json; in the GitHub build (CI) this is an error, locally only a warning.
+function checkMacMinimum(files) {
+  const ver = (v) => v.split(".").map(Number).reduce((a, n, i) => a + n * 1000 ** (2 - i), 0);
+  let max = "0";
+  for (const f of files) {
+    for (const m of sh("otool", ["-l", f]).matchAll(/minos (\d+(?:\.\d+)*)/g)) if (ver(m[1]) > ver(max)) max = m[1];
+  }
+  const conf = JSON.parse(readFileSync(join(root, "src-tauri", "tauri.macos.conf.json"), "utf8"));
+  const min = conf.bundle.macOS.minimumSystemVersion;
+  console.log(`a csomagolt programokhoz legalább macOS ${max} kell (az app minimuma: ${min})`);
+  if (ver(max) > ver(min)) {
+    const msg = `a Homebrew-s programok macOS ${max}-hoz készültek, de az app ${min}-tól ígér működést: a build gép macOS-e (build.yml runs-on) és a minimumSystemVersion egyezzen`;
+    if (process.env.CI) throw new Error(msg);
+    console.log("figyelem:", msg);
+  }
+}
+
+// Licenses: the license files of ffmpeg and mpv, and the list of bundled libraries (Homebrew
+// package, version, license, homepage). licenses.mjs adds them to the package's licenses.
+function writeMacLicenses(dir, prefix) {
+  copyFileSync(join(prefix, "opt", "ffmpeg", "LICENSE.md"), join(outDir, "ffmpeg-LICENSE.txt"));
+  copyFileSync(join(prefix, "opt", "mpv", "Copyright"), join(outDir, "mpv-LICENSE.txt"));
+  // which Homebrew package a library comes from: from its Cellar/<package>/<version>/ path
+  const formulae = new Map(); // package -> files
+  const add = (formula, file) => formulae.set(formula, [...(formulae.get(formula) || []), file]);
+  const formulaOf = (real) => (real.includes("/Cellar/") ? real.split("/Cellar/")[1].split("/")[0] : "(unknown)");
+  for (const name of MAC_MEDIA) add(formulaOf(realpathSync(join(prefix, "bin", name))), name);
+  const opt = readdirSync(join(prefix, "opt"));
+  for (const lib of readdirSync(join(dir, "lib")).sort()) {
+    const found = [join(prefix, "lib", lib), ...opt.map((o) => join(prefix, "opt", o, "lib", lib))].find((c) => existsSync(c));
+    add(found ? formulaOf(realpathSync(found)) : "(unknown)", "lib/" + lib);
+  }
+  const known = [...formulae.keys()].filter((f) => !f.startsWith("("));
+  const info = JSON.parse(sh("brew", ["info", "--json=v2", ...known])).formulae;
+  const lines = [
+    "FFmpeg, mpv and their libraries in the Mac package (Contents/Resources/media)",
+    "",
+    "Built by Homebrew (https://brew.sh) on the build machine and copied into the app.",
+    "Each package's page links its source code: https://formulae.brew.sh/formula/<name>",
+    "",
+    "Homebrew package | Version | License | Homepage | Files",
+    "--- | --- | --- | --- | ---",
+  ];
+  for (const [formula, list] of [...formulae].sort()) {
+    const f = info.find((x) => x.name === formula);
+    const version = f?.installed?.[0]?.version || f?.versions?.stable || "";
+    const license = typeof f?.license === "string" ? f.license : f?.license ? JSON.stringify(f.license) : "see package";
+    lines.push(`${formula} | ${version} | ${license} | ${f?.homepage || ""} | ${list.join(", ")}`);
+  }
+  writeFileSync(join(outDir, "mac-media-libraries.txt"), lines.join("\n") + "\n");
+  console.log(`kész: mac-media-libraries.txt (${formulae.size} Homebrew csomag)`);
 }
 
 mkdirSync(outDir, { recursive: true });
