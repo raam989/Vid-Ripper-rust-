@@ -1,0 +1,198 @@
+# Vid-Ripper (Rust, Tauri 2) build: Mac (Apple Silicon), Windows, Linux.
+# Started by hand (Actions tab, Build, Run workflow). The packages go to Releases, one release per
+# version (v + APP_VERSION in src-tauri/src/lib.rs); a dev version shows as a prerelease. A new
+# build of the same version replaces the files.
+name: Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Upload to Releases (no = test build only, the packages stay in Actions for 3 days)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # the Linux runner has little free space (the Rust build, the AppImage and the tar.gz do not
+      # fit together): remove preinstalled tools we do not need
+      - name: Free disk space (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          df -h / | tail -1
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h / | tail -1
+
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev patchelf libfuse2 file unzip libtinfo5 xvfb mpv
+
+      - name: Version
+        id: ver
+        shell: bash
+        run: |
+          VER=$(sed -n 's/^pub const APP_VERSION: &str = "\(.*\)";/\1/p' src-tauri/src/lib.rs)
+          NAME=$(node -p "require('./src-tauri/tauri.conf.json').productName")
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "Version: $VER ($NAME)"
+
+      - name: npm dependencies
+        run: npm ci
+
+      - name: External tools (yt-dlp, deno, ffmpeg, mpv)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/fetch-tools.mjs
+
+      - name: Collect licenses
+        run: node scripts/licenses.mjs
+
+      # Test failures do not stop the release for now.
+      - name: Tests (Rust and TypeScript)
+        continue-on-error: true
+        shell: bash
+        run: |
+          npm test
+          cd src-tauri && cargo test
+
+      - name: Build (Tauri)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then npx tauri build --bundles nsis
+          elif [ "$RUNNER_OS" = "macOS" ]; then npx tauri build --bundles app,dmg
+          else
+            # linuxdeploy's strip fails on newer system libraries; it runs extracted from its AppImage.
+            # Some of the bundled yt-dlp's own libraries (e.g. libreadline.so.6) are not on the system,
+            # and linuxdeploy only finds them if it can see them. Only the ones missing from the
+            # system are exposed (the whole folder, with its old libz, would break the gtk plugin).
+            EXTRA="$PWD/ytdlp-libs"; mkdir -p "$EXTRA"
+            for f in src-tauri/binaries/yt-dlp/_internal/*.so*; do
+              n=$(basename "$f")
+              ldconfig -p | grep -qF "$n (" || ln -sf "$PWD/$f" "$EXTRA/$n"
+            done
+            echo "yt-dlp libraries for linuxdeploy:"; ls "$EXTRA"
+            export LD_LIBRARY_PATH="$EXTRA${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            NO_STRIP=true APPIMAGE_EXTRACT_AND_RUN=1 npx tauri build --bundles appimage --verbose
+          fi
+
+      - name: Collect packages
+        shell: bash
+        run: |
+          set -e
+          VER="${{ steps.ver.outputs.ver }}"; NAME="${{ steps.ver.outputs.name }}"
+          PREFIX=$(echo "$NAME" | tr ' ' '-')
+          mkdir -p out
+          B=src-tauri/target/release/bundle
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            ditto -c -k --keepParent "$B/macos/$NAME.app" "out/$PREFIX-$VER-Mac.zip"
+            cp "$B"/dmg/*.dmg "out/$PREFIX-$VER-Mac.dmg"
+            # installer: copies to Applications and removes the quarantine flag (unsigned app)
+            INST=install_mac.sh; case "$VER" in *-dev*) INST=install_mac_dev.sh;; esac
+            sed -e "s/^APP_NAME=.*/APP_NAME=\"$NAME\"/" -e "s/^ZIP_PREFIX=.*/ZIP_PREFIX=\"$PREFIX\"/" \
+              scripts/install_mac.sh > "out/$INST"
+          elif [ "$RUNNER_OS" = "Windows" ]; then
+            cp "$B"/nsis/*.exe "out/$PREFIX-$VER-Windows-Setup.exe"
+            # portable zip: only the app exe at the top (it starts the app), the tools in the tools
+            # folder (so several .exe files do not confuse the user), the licenses next to it
+            R=src-tauri/target/release
+            P="port/$PREFIX"; mkdir -p "$P/tools"
+            cp "$R/vid-ripper.exe" "$P/$NAME.exe"
+            for t in deno ffmpeg ffprobe; do cp "$R/$t.exe" "$P/tools/"; done
+            cp -r "$R/yt-dlp" "$R/mpv" "$P/tools/"
+            cp -r "$R/licenses" "$P/"
+            echo "top level of the portable folder:"; ls "$P"
+            (cd port && 7z a -tzip "../out/$PREFIX-$VER-Windows-portable.zip" "$PREFIX" > /dev/null)
+          else
+            # the AppImage in a tar.gz: it keeps the executable flag (a plain download may lose it,
+            # and then it does not start on click); the licenses next to it
+            L="lin/$PREFIX"; mkdir -p "$L"
+            mv "$B"/appimage/*.AppImage "$L/$PREFIX-$VER-x86_64.AppImage"
+            chmod +x "$L/$PREFIX-$VER-x86_64.AppImage"
+            cp -r src-tauri/binaries/licenses "$L/"
+            tar -czf "out/$PREFIX-$VER-Linux-x86_64.tar.gz" -C lin "$PREFIX"
+          fi
+          ls -la out
+
+      # The built app checks that the bundled tools (yt-dlp, deno, and on Windows and Linux ffmpeg,
+      # ffprobe, mpv) are there and start; then that the licenses are there. With a temporary data
+      # folder, so nothing is left next to the package.
+      - name: Self-test of the built app
+        shell: bash
+        run: |
+          set -e
+          NAME="${{ steps.ver.outputs.name }}"; PREFIX=$(echo "$NAME" | tr ' ' '-')
+          export VIDRIPPER_DATA_DIR="$RUNNER_TEMP/selftest-data"
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            "src-tauri/target/release/bundle/macos/$NAME.app/Contents/MacOS/vid-ripper" --selftest
+          elif [ "$RUNNER_OS" = "Windows" ]; then
+            # the top level of the portable folder must have only one .exe
+            [ "$(ls port/"$PREFIX"/*.exe | wc -l)" -eq 1 ] || { echo "more than one .exe at the top level"; exit 1; }
+            "port/$PREFIX/$NAME.exe" --selftest
+          else
+            APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a lin/"$PREFIX"/*.AppImage --selftest
+          fi
+          # the licenses in the package
+          case "$RUNNER_OS" in
+            macOS) LIC="src-tauri/target/release/bundle/macos/$NAME.app/Contents/Resources/licenses" ;;
+            Windows) LIC="port/$PREFIX/licenses" ;;
+            *) LIC="lin/$PREFIX/licenses" ;;
+          esac
+          for f in LICENSE.txt THIRD_PARTY_LICENSES.md rust-crates.txt npm-packages.txt GPL-3.0.txt; do
+            [ -s "$LIC/$f" ] || { echo "missing from the licenses: $f"; exit 1; }
+          done
+          echo "licenses: OK ($(ls "$LIC" | wc -l) files)"
+
+      - name: Test build packages (no upload)
+        if: ${{ !inputs.release }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.os }}
+          path: out/*
+          retention-days: 3
+
+      - name: Upload to Releases
+        if: ${{ inputs.release }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER="${{ steps.ver.outputs.ver }}"; NAME="${{ steps.ver.outputs.name }}"
+          TAG="v$VER"; PRE=""
+          INST=install_mac.sh
+          case "$VER" in *-dev*) PRE="--prerelease"; INST=install_mac_dev.sh;; esac
+          # the notes explain how to run the Mac installer: a downloaded .sh is not executable, so it
+          # must be started with "bash" (otherwise "Permission denied")
+          printf '%s\n' "$NAME $VER" "" \
+            "**Mac:** töltsd le a dmg-t (vagy a zipet) és a telepítő scriptet (\`$INST\`), majd a Terminálban:" \
+            "\`bash ~/Downloads/$INST\`" \
+            "A script az Alkalmazások mappába teszi az appot, és leszedi róla a karantén jelölést. Ha az appot már kézzel áthúztad a dmg-ből, akkor is futtasd le." \
+            "" \
+            "**Mac:** download the dmg (or the zip) and \`$INST\`, then run in Terminal: \`bash ~/Downloads/$INST\`" > notes.md
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$NAME $VER" --notes-file notes.md --target "$GITHUB_SHA" $PRE || true
+          gh release upload "$TAG" out/* --clobber

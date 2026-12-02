@@ -1,0 +1,75 @@
+[package]
+name = "vid-ripper"
+# A Cargo csak "szabályos" verziót fogad el (5.2.0-rN), ezért az app saját verziója
+# (5.2r-dev1) a src/lib.rs APP_VERSION állandójában van, ez csak a csomagé.
+version = "6.0.0"
+description = "Vid-Ripper: video and music downloader"
+authors = ["2six"]
+license = "MIT"
+edition = "2024"
+
+[lib]
+# A "_lib" utótag a Windowsos névütközés miatt kell (lásd cargo#8519)
+name = "vid_ripper_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-clipboard-manager = "2"
+serde = { version = "1", features = ["derive"] }
+# preserve_order: a settings.json kulcsai ugyanabban a sorrendben maradnak, mint a Pythonban
+serde_json = { version = "1", features = ["preserve_order"] }
+regex = "1"
+sys-locale = "0.3"
+chrono = "0.4"
+# bélyegképek: letöltés (ureq), átméretezés és JPEG mentés (image), fájlnév (sha1)
+ureq = "3"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+sha1 = "0.10"
+# SponsorBlock: a kérésben a videóazonosító SHA-256 hash-eleje megy (sha2); a feliratos
+# kártya rajzolása (imageproc + ab_glyph betűkezelés)
+sha2 = "0.10"
+imageproc = { version = "0.25", default-features = false }
+ab_glyph = "0.2"
+# a yt-dlp frissítés kicsomagolása (a mappás yt-dlp zip-ben jön)
+zip = { version = "2", default-features = false, features = ["deflate"] }
+# jelszó: PBKDF2-HMAC-SHA256 (a Python változattal azonos formátum), véletlen só
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+getrandom = "0.3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# a Dock ikon cseréje (NSApplication setApplicationIconImage:)
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_Console"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+# a jelszó ellenőrzése (200 000 kör) fejlesztői fordításban is gyors legyen
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.pbkdf2]
+opt-level = 3
+[profile.dev.package.hmac]
+opt-level = 3
+
+# https://tauri.app/concept/size/#cargo-configuration
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

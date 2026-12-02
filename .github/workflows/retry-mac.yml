@@ -1,0 +1,45 @@
+# Automatic retry of the Mac build.
+#
+# GitHub's macOS arm64 runners are often all busy: then the Mac job stops after 15 minutes of
+# waiting without a single step ("The job was not acquired by Runner of type hosted"), while the
+# Windows and Linux packages are built. After Build finishes, this workflow checks whether that
+# happened, and if so (and there was no other failure), re-runs the missed job a few minutes later.
+# At most twice (not after the 3rd attempt of Build), so it cannot loop forever.
+# The re-run Mac job uses the same inputs and uploads to the same release.
+name: Mac retry
+
+on:
+  workflow_run:
+    workflows: [Build]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    steps:
+      - name: Re-run the missed Mac job
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" --paginate --jq '.jobs[]')
+          # got no runner: a Mac job, cancelled, without a single step
+          missed=$(echo "$jobs" | jq -s '[.[] | select((.name | test("macos")) and .conclusion == "cancelled" and (.steps | length) == 0)] | length')
+          # any other unsuccessful job is a real failure: that is not retried
+          other=$(echo "$jobs" | jq -s '[.[] | select(.conclusion != "success" and .conclusion != "skipped" and ((.name | test("macos")) and .conclusion == "cancelled" and (.steps | length) == 0 | not))] | length')
+          echo "missed Mac jobs: $missed, other failures: $other (attempt: $ATTEMPT)"
+          if [ "$missed" -eq 0 ] || [ "$other" -ne 0 ]; then
+            echo "Nothing to retry."
+            exit 0
+          fi
+          # a short pause, a runner may become free meanwhile
+          sleep 180
+          gh run rerun "$RUN_ID" --failed -R "$REPO"
+          echo "Re-run: https://github.com/$REPO/actions/runs/$RUN_ID"

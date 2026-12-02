@@ -1,0 +1,216 @@
+[
+ {
+  "version": "5.2",
+  "items": [
+   "Az Előzmények oldal új neve Könyvtár, és gyorsabb lett: hosszú listánál sem akad meg letöltés vagy témaváltás közben.",
+   "A félbemaradt letöltések a következő indításkor folytatódnak.",
+   "Lejátszási listánál is kérhető felirat és SponsorBlock.",
+   "A fájlnév felépítése a Beállításokban választható.",
+   "Az app szól, ha új verzió érhető el.",
+   "Hibajavítások."
+  ]
+ },
+ {
+  "version": "5.1.1",
+  "items": [
+   "Hibajavítások."
+  ]
+ },
+ {
+  "version": "5.1",
+  "items": [
+   "Hibajavítások, az első nyilvános kiadás."
+  ]
+ },
+ {
+  "version": "5.0.3",
+  "items": [
+   "Ablak átméretezéssel kapcsolatos hibák javítása"
+  ]
+ },
+ {
+  "version": "5.0.2",
+  "items": [
+   "Bugfixek, előzmények oldal finomhangolása."
+  ]
+ },
+ {
+  "version": "5.0.1",
+  "items": [
+   "Hibák javítása"
+  ]
+ },
+ {
+  "version": "5.0",
+  "items": [
+   "Finomhangolások és megújult Előzmények oldal: a futó letöltések és a kész videók egy helyen."
+  ]
+ },
+ {
+  "version": "4.8",
+  "items": [
+   "Finomhangolások, az app ikonjának téma szerinti változtatása és letöltési limitek testreszabhatósága."
+  ]
+ },
+ {
+  "version": "4.7",
+  "items": [
+   "Hibajavítások és dupla kattintásos műveletek hozzáadása"
+  ]
+ },
+ {
+  "version": "4.6.3",
+  "items": [
+   "SponsorBlock hibajavítások"
+  ]
+ },
+ {
+  "version": "4.6.2",
+  "items": [
+   "Kilépéskor nem jön hibaablak Windowson."
+  ]
+ },
+ {
+  "version": "4.6.1",
+  "items": [
+   "Kijelölt rész letöltése: gyorsabb, látszik a haladás, és a megszakítás is működik."
+  ]
+ },
+ {
+  "version": "4.6",
+  "items": [
+   "SponsorBlock: kivágás áttűnéssel is, így a vágás helyén egy rövid elsötétülés és felirat jelzi, hogy kimaradt valami."
+  ]
+ },
+ {
+  "version": "4.5.1",
+  "items": [
+   "Az Újdonságok ablak mindig előre nyílik, és simább lett a görgetés."
+  ]
+ },
+ {
+  "version": "4.5",
+  "items": [
+   "Bugfixek, finomhangolások"
+  ]
+ },
+ {
+  "version": "4.4",
+  "items": [
+   "Új Névjegy: rövid bemutatás és a funkciók listája"
+  ]
+ },
+ {
+  "version": "4.3",
+  "items": [
+   "Borítókép, cím és előadó kerül a letöltött fájlokba, videónál a fejezetek is (Beállítások)",
+   "SponsorBlock: YouTube videókban a szponzorált részeket és hasonlókat kivághatod vagy fejezetként jelölheted"
+  ]
+ },
+ {
+  "version": "4.2",
+  "items": [
+   "Linkeket az ablakba húzva is elindíthatod a letöltést",
+   "Ha új yt-dlp érhető el, a letöltő oldalon piros sáv jelzi",
+   "Az FB-R téma megszűnt, helyette a VD-R lett beállítva"
+  ]
+ },
+ {
+  "version": "4.1",
+  "items": [
+   "Élő adások felvétele: az indítástól vagy YouTube-on az adás elejétől, a Leállítás és mentés gombbal bármikor megállítható"
+  ]
+ },
+ {
+  "version": "4.0",
+  "items": [
+   "Az app angolul és németül is elérhető. Alapból a rendszer nyelvén indul, a Beállításokban átállítható"
+  ]
+ },
+ {
+  "version": "3.7",
+  "items": [
+   "Linuxon egyetlen fájl az egész app: kicsomagolás után dupla kattintással indul, telepítés nélkül. A lejátszó és az ffmpeg is benne van"
+  ]
+ },
+ {
+  "version": "3.6",
+  "items": [
+   "Egy videónak elég csak egy részét letölteni: add meg, honnan meddig",
+   "Ha a videónak van felirata, azt is letöltheted. A felirat a videó mellé kerül, a lejátszó magától betölti"
+  ]
+ },
+ {
+  "version": "3.4",
+  "items": [
+   "Az app új neve Vid-Ripper. A beállításaid és az előzményeid megmaradtak",
+   "Több téma közül választhatsz, mindegyik lehet sötét, világos vagy a rendszerhez igazodó",
+   "Átláthatóbb Beállítások: a magyarázatok az i ikon mögött vannak"
+  ]
+ },
+ {
+  "version": "3.3",
+  "items": [
+   "Letöltés után kis értesítés jelenik meg a sarokban, kattintásra megmutatja a videót az Előzményekben",
+   "Gyors keresés: Cmd+K (Windowson és Linuxon Ctrl+K), oldalak, beállítások és előzmények egy helyen"
+  ]
+ },
+ {
+  "version": "3.0",
+  "items": [
+   "Új felület oldalsávval, a letöltő tetején a Videó kiválasztása és az Aktív letöltések",
+   "Az elkészült letöltések a listában maradnak, amíg el nem távolítod őket"
+  ]
+ },
+ {
+  "version": "2.5",
+  "items": [
+   "Az Előzményekben egyszerre több videót is kijelölhetsz és törölhetsz",
+   "Windowson a program mappájában csak az indítófájl látszik"
+  ]
+ },
+ {
+  "version": "2.3",
+  "items": [
+   "Új lejátszó (mpv): akadás nélkül játszik le nagy felbontásban és teljes képernyőn is",
+   "A régi beépített lejátszó a Beállításokban továbbra is választható"
+  ]
+ },
+ {
+  "version": "2.2",
+  "items": [
+   "HDR letöltés, ha a videónak van HDR változata"
+  ]
+ },
+ {
+  "version": "2.0",
+  "items": [
+   "Az app Macen, Windowson és Linuxon is fut"
+  ]
+ },
+ {
+  "version": "1.15",
+  "items": [
+   "Beépített lejátszó a letöltött videókhoz és mp3-akhoz, teljes képernyővel és kis ablakos móddal"
+  ]
+ },
+ {
+  "version": "1.12",
+  "items": [
+   "NAS-ra is kíméletesen tölt le: a félkész fájlok a gépen készülnek, a célmappába csak a kész videó kerül"
+  ]
+ },
+ {
+  "version": "1.11",
+  "items": [
+   "Az Előzmények kereshető, rendezhető és szűrhető, a már letöltött linkre az app figyelmeztet",
+   "Az Előzmények jelszóval zárolható"
+  ]
+ },
+ {
+  "version": "1.0",
+  "items": [
+   "Egyszerre több letöltés, lejátszási listák és csatornák letöltése, mp3 mentés"
+  ]
+ }
+]
