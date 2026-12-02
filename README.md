@@ -10,6 +10,8 @@ history and the password of the earlier Python version carry over.
 
 [Magyar leírás lent](#magyarul)
 
+![Downloader](docs/downloader.png)
+
 ## Features
 
 - Downloads from YouTube and hundreds of other sites, up to 4K and HDR
@@ -28,6 +30,10 @@ history and the password of the earlier Python version carry over.
 - Four themes, dark and light mode
 - Built-in yt-dlp and deno updater, so sites keep working without a new app version
 - A notice in the app when a new release is available
+
+| Library | Settings |
+|---|---|
+| ![Library](docs/library.png) | ![Settings](docs/settings.png) |
 
 ## Download
 
