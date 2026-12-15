@@ -202,13 +202,8 @@ jobs:
           TAG="v$VER"; PRE=""
           INST=install_mac.sh
           case "$VER" in *-dev*) PRE="--prerelease"; INST=install_mac_dev.sh;; esac
-          # the notes explain how to run the Mac installer: a downloaded .sh is not executable, so it
-          # must be started with "bash" (otherwise "Permission denied")
-          printf '%s\n' "$NAME $VER" "" \
-            "**Mac:** töltsd le a dmg-t (vagy a zipet) és a telepítő scriptet (\`$INST\`), majd a Terminálban:" \
-            "\`bash ~/Downloads/$INST\`" \
-            "A script az Alkalmazások mappába teszi az appot, és leszedi róla a karantén jelölést. Ha az appot már kézzel áthúztad a dmg-ből, akkor is futtasd le." \
-            "" \
-            "**Mac:** download the dmg (or the zip) and \`$INST\`, then run in Terminal: \`bash ~/Downloads/$INST\`" > notes.md
+          # the release notes (English and Hungarian): what's new from the app's own list, and the
+          # installation guide for all three systems (scripts/release-notes.mjs)
+          node scripts/release-notes.mjs "$VER" "$NAME" "$INST" > notes.md
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$NAME $VER" --notes-file notes.md --target "$GITHUB_SHA" $PRE || true
           gh release upload "$TAG" out/* --clobber
