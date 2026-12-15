@@ -82,11 +82,16 @@ pub fn defaults(default_folder: &str) -> Settings {
         "speed_limit": SPEED_LIMIT_DEFAULT, "speed_limit_on": false,
         "speed_custom": false, "max_parallel": MAX_PARALLEL, "parallel_custom": false,
         "name_style": "date_title",
-        // new settings in the Rust version: SponsorBlock fade times (s) and card text ("" = the
-        // default text in the app language)
+        // new settings of the Rust version: the SponsorBlock fade times (seconds) and caption ("" =
+        // the default text in the app's language)
         "sb_fade_before": 1.0, "sb_card_seconds": 2.0, "sb_fade_after": 1.0, "sb_card_text": "",
-        // Library card animation (opening, enlarging the thumbnail)
-        "card_anim": true
+        // animation of the Library cards (opening, enlarging the thumbnail)
+        "card_anim": true,
+        // merging: transition ("none" | "fade"), length of the fade (seconds), and the common size
+        // for different videos ("largest" | "first" | a height as text, e.g. "1080")
+        "merge_transition": "none", "merge_fade_seconds": 1.0, "merge_scale_mode": "largest",
+        // merge while downloading: keep the separate videos
+        "merge_keep_parts": false
     });
     match v {
         Value::Object(m) => m,
@@ -209,6 +214,18 @@ pub fn sanitize(raw: &Value, default_folder: &str) -> Settings {
             set(key, json!((v * 10.0).round() / 10.0));
         }
     }
+    if get("merge_keep_parts") == Some(&Value::Bool(true)) {
+        set("merge_keep_parts", json!(true));
+    }
+    if let Some(v) = one_of("merge_transition", &["none", "fade"]) {
+        set("merge_transition", v);
+    }
+    if let Some(v) = as_num(get("merge_fade_seconds")).filter(|v| (0.2..=5.0).contains(v)) {
+        set("merge_fade_seconds", json!((v * 10.0).round() / 10.0));
+    }
+    if let Some(v) = one_of("merge_scale_mode", &["largest", "first", "2160", "1440", "1080", "720", "480"]) {
+        set("merge_scale_mode", v);
+    }
     if let Some(text) = as_str(get("sb_card_text")) {
         set("sb_card_text", json!(text.trim().chars().take(80).collect::<String>()));
     }
@@ -324,6 +341,16 @@ mod tests {
         assert_eq!(s["sb_card_seconds"], 2.0);
         assert_eq!(s["sb_fade_after"], 1.0);
         assert_eq!(s["sb_card_text"], "Reklám kivágva");
+    }
+
+    #[test]
+    fn osszefuzes_beallitasai() {
+        let s = sanitize(&json!({"merge_transition": "fade", "merge_fade_seconds": 1.26, "merge_scale_mode": "720"}), DL);
+        assert_eq!((s["merge_transition"].clone(), s["merge_fade_seconds"].clone(), s["merge_scale_mode"].clone()), (json!("fade"), json!(1.3), json!("720")));
+        assert_eq!(sanitize(&json!({"merge_keep_parts": true}), DL)["merge_keep_parts"], true);
+        assert_eq!(sanitize(&json!({"merge_keep_parts": "igen"}), DL)["merge_keep_parts"], false);
+        let s = sanitize(&json!({"merge_transition": "x", "merge_fade_seconds": 9, "merge_scale_mode": 720}), DL);
+        assert_eq!((s["merge_transition"].clone(), s["merge_fade_seconds"].clone(), s["merge_scale_mode"].clone()), (json!("none"), json!(1.0), json!("largest")));
     }
 
     #[test]

@@ -159,8 +159,8 @@ pub fn hdr_format_selector(height: Option<i64>) -> String {
 // ---------- subtitles ----------
 
 /// A selectable subtitle: the key is "lang" or "auto:lang". The UI builds the label (translated):
-/// `lang` is the language code, `kind` is "manual", "auto" (automatic, original language) or
-/// "auto_tr" (automatic translation), `name` is a fallback for unknown languages.
+/// `lang` is the language code, `kind` is "manual", "auto" (automatic in the original language) or
+/// "auto_tr" (automatic translation), `name` the fallback name for an unknown language.
 #[derive(serde::Serialize, Clone, Debug, PartialEq)]
 pub struct SubChoice {
     pub key: String,

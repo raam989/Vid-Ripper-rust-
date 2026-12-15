@@ -159,12 +159,18 @@ fn download_text(url: &str) -> Result<String, String> {
     resp.body_mut().read_to_string().map_err(|e| e.to_string())
 }
 
+// Install errors go to the UI as short codes (the UI translates them, updates.svelte.ts):
+// "checksum" (the downloaded file is damaged), "nochecksum" (the checksum cannot be read),
+// "notinpackage" (the program is missing from the package), "nostart" (the new program does not
+// start), "inuse: <system message>" (the old program is running). Network errors keep their own
+// text.
+
 /// Does the SHA-256 of the downloaded data match the expected value.
 fn check_sha256(data: &[u8], want: &str) -> Result<(), String> {
     use sha2::{Digest, Sha256};
     let got: String = Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect();
     if got != want.to_lowercase() {
-        return Err("hibás ellenőrzőösszeg, a letöltött fájl sérült".into());
+        return Err("checksum".into()); // the downloaded file is damaged
     }
     Ok(())
 }
@@ -182,7 +188,7 @@ fn unpack(data: Vec<u8>, new_dir: &Path, name: &str) -> Result<std::path::PathBu
         .flatten()
         .map(|e| e.path())
         .find(|p| p.is_file() && p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(name)))
-        .ok_or_else(|| format!("nincs {name} a csomagban"))?;
+        .ok_or_else(|| "notinpackage".to_string())?; // the program is missing from the package
     let target = new_dir.join(exe);
     if main != target {
         std::fs::rename(&main, &target).map_err(|e| e.to_string())?;
@@ -202,20 +208,20 @@ fn unpack(data: Vec<u8>, new_dir: &Path, name: &str) -> Result<std::path::PathBu
 
 /// Try the unpacked program (`--version`), write the VERSION file, finally replace the old folder.
 /// If anything fails, the new folder is deleted and the old one stays.
-fn finish(new_dir: &Path, target_dir: &Path, name: &str, program: Result<std::path::PathBuf, String>,
+fn finish(new_dir: &Path, target_dir: &Path, program: Result<std::path::PathBuf, String>,
           version_of: impl Fn(&str) -> String) -> Result<String, String> {
     let result = program.and_then(|prog| {
         let out = crate::system::quiet_command(&prog.to_string_lossy()).arg("--version").output().map_err(|e| e.to_string())?;
         let ver = version_of(&String::from_utf8_lossy(&out.stdout));
         if !out.status.success() || ver.is_empty() {
-            return Err(format!("az új {name} nem indul el"));
+            return Err("nostart".into()); // the new program does not start
         }
         std::fs::write(new_dir.join("VERSION"), format!("{ver}\n")).map_err(|e| e.to_string())?;
         Ok(ver)
     });
     match result {
         Ok(ver) => {
-            replace_dir(new_dir, target_dir, name)?;
+            replace_dir(new_dir, target_dir)?;
             Ok(ver)
         }
         Err(e) => {
@@ -236,14 +242,14 @@ pub fn install(version: &str, progress: &dyn Fn(u64, u64)) -> Result<String, Str
         .filter_map(|l| l.split_once(char::is_whitespace))
         .find(|(_, name)| name.trim() == asset)
         .map(|(h, _)| h.trim().to_lowercase())
-        .ok_or_else(|| format!("a SHA2-256SUMS nem tartalmazza: {asset}"))?;
+        .ok_or_else(|| "nochecksum".to_string())?; // not listed in SHA2-256SUMS
     let data = download(&format!("{DOWNLOAD}/{version}/{asset}"), progress)?;
     check_sha256(&data, &want)?;
     // unpack into a new folder, replace the old one only after a successful test
     let base = paths::app_data_dir();
     let new_dir = base.join("yt-dlp.new");
     let program = unpack(data, &new_dir, "yt-dlp");
-    finish(&new_dir, &base.join("yt-dlp"), "yt-dlp", program, |out| out.trim().to_string())
+    finish(&new_dir, &base.join("yt-dlp"), program, |out| out.trim().to_string())
 }
 
 /// Download and install the given deno version ("2.9.8") into the data folder's deno/.
@@ -255,23 +261,23 @@ pub fn install_deno(version: &str, progress: &dyn Fn(u64, u64)) -> Result<String
     let want = sums
         .split_whitespace()
         .find(|w| w.len() == 64 && w.chars().all(|c| c.is_ascii_hexdigit()))
-        .ok_or("a deno ellenőrzőösszege nem olvasható")?
+        .ok_or("nochecksum")? // the deno checksum cannot be read
         .to_string();
     let data = download(&url, progress)?;
     check_sha256(&data, &want)?;
     let base = paths::app_data_dir();
     let new_dir = base.join("deno.new");
     let program = unpack(data, &new_dir, "deno");
-    finish(&new_dir, &base.join("deno"), "deno", program, tools::parse_deno_version)
+    finish(&new_dir, &base.join("deno"), program, tools::parse_deno_version)
 }
 
 /// Replace the old folder with the new one (the old one is moved aside first, so it is restored on
 /// error).
-fn replace_dir(new_dir: &Path, target: &Path, name: &str) -> Result<(), String> {
+fn replace_dir(new_dir: &Path, target: &Path) -> Result<(), String> {
     let old = target.with_extension("old");
     let _ = std::fs::remove_dir_all(&old);
     if target.exists() {
-        std::fs::rename(target, &old).map_err(|e| format!("a régi {name} most használatban van ({e}); próbáld újra, amikor nem fut letöltés"))?;
+        std::fs::rename(target, &old).map_err(|e| format!("inuse: {e}"))?; // the old program is running now
     }
     if let Err(e) = std::fs::rename(new_dir, target) {
         let _ = std::fs::rename(&old, target);
@@ -289,8 +295,9 @@ mod tests {
 
     #[test]
     fn app_verzio_sorrend() {
-        // 5.1.1 < 5.2-dev1 < 5.2-dev2 < 5.2 < 5.2r-dev1 < 5.2r < 5.2.1
-        let order = ["5.1.1", "5.2-dev1", "5.2-dev2", "5.2", "5.2r-dev1", "5.2r", "5.2.1"];
+        // 5.1.1 < 5.2-dev1 < 5.2-dev2 < 5.2 < 5.2r-dev1 < 5.2r < 5.2.1 < 6.0 < 6.1-dev1 < 6.1-dev2
+        // < 6.1
+        let order = ["5.1.1", "5.2-dev1", "5.2-dev2", "5.2", "5.2r-dev1", "5.2r", "5.2.1", "6.0", "6.1-dev1", "6.1-dev2", "6.1"];
         for w in order.windows(2) {
             assert!(app_version_key(w[0]) < app_version_key(w[1]), "{} < {}", w[0], w[1]);
         }

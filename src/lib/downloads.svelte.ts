@@ -1,13 +1,14 @@
-// The download queue in the UI. The download itself runs on the Rust side; we start it here and the
-// events arrive on a channel.
+// The download queue in the UI. The download itself runs on the Rust side; we start it from here,
+// and the events come on the channel.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { app } from "./app.svelte";
-import { confirm, message } from "./dialogs.svelte";
+import { choose, confirm, message } from "./dialogs.svelte";
 import { clock, explainError, formatSize, liveLen } from "./format";
 import { t } from "./i18n";
 import { showToast } from "./toasts.svelte";
 import { history, nowIso, openEntries, setEntries, type Entry } from "./history.svelte";
 import { lock } from "./lock.svelte";
+import { activeMerges, startMerge } from "./merges.svelte";
 
 export const MAX_JOBS = 120; // at most this many unfinished downloads in the queue
 
@@ -54,13 +55,38 @@ export interface Job {
   /** recording a live stream (from the start: YouTube only) */
   live: boolean;
   liveFromStart: boolean;
-  /** while recording: elapsed seconds (sent by Rust); true after "Stop and save" */
+  /** while recording: seconds elapsed (sent by the Rust side); true after "Stop and save" */
   liveSecs: number;
   liveStopping: boolean;
+  /** merge while downloading: the group id and the video's place in the group */
+  mergeGroup: string | null;
+  mergeIndex: number;
 }
 
+/** A finished part in the group (the downloaded video). */
+export interface GroupPart { index: number; path: string; title: string; thumb: string | null; entryId: string | null }
+
+/** Merge while downloading: the videos form a group; when all are done, the app joins them into one
+ *  file (merges.svelte.ts). If one failed, it asks. */
+export interface MergeGroup {
+  id: string;
+  /** name of the merged file (without extension); empty: the first video's title + " (egyben)" */
+  name: string;
+  keep: boolean;
+  fade: number;
+  folder: string;
+  /** number of videos in the group (a cancelled or deleted video leaves it) */
+  total: number;
+  parts: GroupPart[];
+  /** we are asking right now, or the user chose "Wait" */
+  asking: boolean;
+  waiting: boolean;
+}
+
+export interface GroupSpec { name: string; keep: boolean; fade: number; folder: string }
+
 export type NewJob = Pick<Job, "url" | "folder" | "basename" | "audio" | "kbps" | "height" | "title" | "uploader" | "thumbnail" | "uploadDate" | "duration">
-  & Partial<Pick<Job, "hdr" | "clip" | "sub" | "subPref" | "lazy" | "referer" | "sourceUrl" | "sponsorblock" | "live" | "liveFromStart">>;
+  & Partial<Pick<Job, "hdr" | "clip" | "sub" | "subPref" | "lazy" | "referer" | "sourceUrl" | "sponsorblock" | "live" | "liveFromStart" | "mergeGroup" | "mergeIndex">>;
 
 type JobEvent =
   | { kind: "progress"; pct: number | null; speed: number | null; eta: number | null }
@@ -77,10 +103,12 @@ export const downloads = $state({
   jobs: [] as Job[],
   /** the Downloader status line (e.g. "Added. 1 running, 0 waiting.") */
   status: "",
-  /** links dropped on the window (the Downloader takes them) */
+  /** links dropped on the window (the Downloader page takes them) */
   incoming: null as string[] | null,
-  /** text pasted from the search menu (the Downloader puts it in the link field) */
+  /** text pasted from the command menu (the Downloader puts it in the link field) */
   paste: null as string | null,
+  /** merge while downloading: the groups by id */
+  groups: {} as Record<string, MergeGroup>,
 });
 
 // for the notification: finished and failed downloads of the current batch
@@ -113,20 +141,30 @@ export function addJob(spec: NewJob): boolean {
   return true;
 }
 
-/** Add several downloads (playlist, several links). Skips the ones already queued. Returns how many
- *  were added. */
-export function addJobs(specs: NewJob[]): number {
+/** Several downloads at once (playlist, several links). Skips the ones already in the queue.
+ *  Returns how many were queued. */
+export function addJobs(specs: NewJob[], group: GroupSpec | null = null): number {
   let room = MAX_JOBS - downloads.jobs.filter(unfinished).length;
-  let added = 0;
+  const fresh: Job[] = [];
   for (const spec of specs) {
     if (room <= 0) break;
     const dup = downloads.jobs.some((j) => unfinished(j) && j.url === spec.url && j.folder === spec.folder
       && j.height === spec.height && j.audio === spec.audio);
     if (dup) continue;
-    downloads.jobs.push(newJob(spec));
+    fresh.push(newJob(spec));
     room--;
-    added++;
   }
+  // merge: only if at least two videos were queued (the group is created before they start)
+  if (group && fresh.length >= 2) {
+    const id = `grp${Date.now()}_${++counter}`;
+    fresh.forEach((j, i) => {
+      j.mergeGroup = id;
+      j.mergeIndex = i;
+    });
+    downloads.groups[id] = { id, ...group, total: fresh.length, parts: [], asking: false, waiting: false };
+  }
+  downloads.jobs.push(...fresh);
+  const added = fresh.length;
   pump();
   refreshQueue(true);
   return added;
@@ -140,6 +178,7 @@ function newJob(spec: NewJob): Job {
     ...spec, sourceUrl: spec.sourceUrl || spec.url, id: `job${Date.now()}_${++counter}`, state: "waiting",
     pct: 0, text: t("Várakozik"), canCancel: true, retryOk: true, path: null, error: null, entryId: null,
     subFailed: false, fadeFailed: false, liveSecs: -1, liveStopping: false,
+    mergeGroup: spec.mergeGroup ?? null, mergeIndex: spec.mergeIndex ?? 0,
     ...pickLive(spec),
   };
 }
@@ -263,6 +302,7 @@ function onEvent(job: Job, e: JobEvent) {
     job.text = t("Megszakítva");
     job.canCancel = false;
     setTimeout(() => removeJob(job), 1500);
+    leaveGroup(job);
     jobFinished();
   }
 }
@@ -301,8 +341,14 @@ async function jobDone(job: Job, path: string, size: number | null) {
       removeJob(job);
     }
   } finally {
-    // a failure while saving the history entry must not block the queue (the card stays here then)
+    // a failure while saving the history must not block the queue either (the card then stays here)
+    const gid = job.mergeGroup;
+    const g = gid ? downloads.groups[gid] : null;
+    if (g && !g.parts.some((p) => p.index === job.mergeIndex)) {
+      g.parts.push({ index: job.mergeIndex, path, title: job.title || job.basename, thumb: entry.thumb ?? null, entryId: job.entryId });
+    }
     jobFinished();
+    if (gid) evaluateGroup(gid);
   }
 }
 
@@ -321,6 +367,7 @@ function failJob(job: Job, raw: string, text: string, retryOk: boolean) {
     }, lock.locked);
   }
   jobFinished();
+  if (job.mergeGroup) evaluateGroup(job.mergeGroup);
 }
 
 function jobFinished() {
@@ -362,6 +409,7 @@ export function cancelJob(job: Job) {
   if (job.state === "waiting") {
     job.state = "cancelled";
     removeJob(job);
+    leaveGroup(job);
     jobFinished();
   } else if (job.state === "active" && job.canCancel) {
     job.text = t("Megszakítás...");
@@ -390,6 +438,9 @@ export function retryJob(job: Job) {
     return;
   }
   batchFailed = Math.max(0, batchFailed - 1);
+  // merge: after "Wait", decide again when the retry ends
+  const g = job.mergeGroup ? downloads.groups[job.mergeGroup] : null;
+  if (g) g.waiting = false;
   job.state = "waiting";
   job.canCancel = true;
   job.pct = 0;
@@ -408,6 +459,7 @@ export function deleteJob(job: Job) {
   batchFailed = Math.max(0, batchFailed - 1);
   invoke("delete_partial", { folder: job.folder, basename: job.basename, subs: !!job.sub });
   removeJob(job);
+  leaveGroup(job);
 }
 
 /** Remove a finished download from the list (the file stays). */
@@ -434,6 +486,18 @@ function toDict(j: Job) {
     audio: j.audio, kbps: j.kbps, uploader: j.uploader, title: j.title, hdr: j.hdr, clip: j.clip,
     sub: j.sub, sponsorblock: j.sponsorblock, embed_meta: app.settings.embed_metadata !== false,
     upload_date: j.uploadDate, duration: j.duration, lazy: j.lazy, sub_pref: j.subPref, referer: j.referer,
+    merge_group: groupDict(j),
+  };
+}
+
+/** The group's data saved with the download (with the finished parts, so it comes together again
+ *  after a restart). null if the download is not in a group. */
+function groupDict(j: Job) {
+  const g = j.mergeGroup ? downloads.groups[j.mergeGroup] : null;
+  if (!g) return null;
+  return {
+    id: g.id, name: g.name, keep: g.keep, fade: g.fade, total: g.total, index: j.mergeIndex,
+    parts: g.parts.map((p) => ({ index: p.index, path: p.path, title: p.title, thumb: p.thumb, entry_id: p.entryId })),
   };
 }
 
@@ -451,7 +515,21 @@ export function refreshQueue(announce = false) {
 /** At startup: the downloads left unfinished last time go back into the queue. */
 export function restoreQueue(saved: any[]) {
   for (const d of saved) {
+    // merge group: rebuilt from the saved data (the finished parts collected)
+    const mg = d.merge_group;
+    if (mg) {
+      const g = downloads.groups[mg.id] ??= {
+        id: mg.id, name: mg.name, keep: !!mg.keep, fade: Number(mg.fade) || 0, folder: d.folder,
+        total: mg.total, parts: [], asking: false, waiting: false,
+      };
+      for (const p of mg.parts ?? []) {
+        if (!g.parts.some((x) => x.index === p.index)) {
+          g.parts.push({ index: p.index, path: p.path, title: p.title, thumb: p.thumb ?? null, entryId: p.entry_id ?? null });
+        }
+      }
+    }
     downloads.jobs.push(newJob({
+      mergeGroup: mg ? mg.id : null, mergeIndex: mg ? mg.index : 0,
       url: d.url, sourceUrl: d.source_url || d.url, folder: d.folder, basename: d.basename,
       audio: !!d.audio, kbps: d.kbps, height: d.height ?? null, title: d.title || "",
       uploader: d.uploader || "", thumbnail: "", uploadDate: d.upload_date || "", duration: d.duration ?? null,
@@ -485,14 +563,18 @@ export function sbCardText(): string {
 
 let askingQuit = false;
 
-/** Before quitting or restarting: ask if downloads are running or waiting. true if OK; then
- *  stopping downloads no longer overwrite the saved queue. */
+/** Before quitting or restarting: asks if a download is running or waiting. true if we may go on;
+ *  the stopping downloads then no longer overwrite the saved queue. */
 export async function confirmQuit(): Promise<boolean> {
   const running = downloads.jobs.filter(unfinished).length;
-  if (!running) return true;
+  const merging = activeMerges();
+  if (!running && !merging) return true;
   if (askingQuit) return false;
   askingQuit = true;
-  let text = t("Még {n_running} letöltés fut vagy vár. Ha kilépsz, ezek megszakadnak, és a következő indításkor elölről folytatódnak.\n\nBiztosan kilépsz?", { n_running: running });
+  let text = running
+    ? t("Még {n_running} letöltés fut vagy vár. Ha kilépsz, ezek megszakadnak, és a következő indításkor elölről folytatódnak.\n\nBiztosan kilépsz?", { n_running: running })
+    : t("Biztosan kilépsz?");
+  if (merging) text += "\n\n" + t("Folyamatban lévő összefűzés: {n}. Ha kilépsz, megszakad, és nem folytatódik.", { n: merging });
   if (downloads.jobs.some((j) => j.live && j.state === "active")) {
     text += "\n\n" + t("Az élő felvételt előbb állítsd le a Leállítás és mentés gombbal, különben elveszik.");
   }
@@ -500,4 +582,80 @@ export async function confirmQuit(): Promise<boolean> {
   askingQuit = false;
   if (ok) freezeQueue();
   return ok;
+}
+
+// ---------- merge while downloading ----------
+
+/** The video leaves its group (cancelled or deleted): one fewer is needed. */
+function leaveGroup(job: Job) {
+  const gid = job.mergeGroup;
+  const g = gid ? downloads.groups[gid] : null;
+  job.mergeGroup = null;
+  if (!g) return;
+  g.total = Math.max(0, g.total - 1);
+  g.waiting = false;
+  evaluateGroup(g.id);
+}
+
+/** When every video of the group is done: all succeeded -> merge; if one failed, ask (Merge / Wait
+ *  / Cancel). While one is running or waiting, nothing happens. */
+export async function evaluateGroup(id: string) {
+  const g = downloads.groups[id];
+  if (!g || g.asking || g.waiting) return;
+  const members = downloads.jobs.filter((j) => j.mergeGroup === id && j.state !== "done");
+  if (members.some(unfinished)) return;
+  // a finished video joins the parts only after its thumbnail and Library entry are saved
+  // (jobDone): wait until then, otherwise it would look "missing" and the group would break up
+  const saving = downloads.jobs.some((j) => j.mergeGroup === id && j.state === "done" && !g.parts.some((p) => p.index === j.mergeIndex));
+  if (saving) return;
+  const failed = members.filter((j) => j.state === "error").length;
+  const ok = g.parts.length;
+  // after a restart the failed videos are not put back in the queue: these are missing
+  const missing = Math.max(0, g.total - ok - failed);
+  if (!failed && !missing) {
+    if (ok >= 2) runGroup(g);
+    else dissolveGroup(g);
+    return;
+  }
+  if (ok < 2 && !failed) {
+    dissolveGroup(g);
+    return;
+  }
+  g.asking = true;
+  let choice: number;
+  if (ok >= 2) {
+    choice = await choose(t("Összefűzés"),
+      t("{ok}/{total} videó lejött, {bad} nem sikerült. Összefűzzem a meglévőket?\n\nHa várni szeretnél, a hibás letöltéseket újrapróbálhatod; utána újra rákérdezek.", { ok, total: g.total, bad: g.total - ok }),
+      [t("Összefűzés"), t("Várok"), t("Mégse")]);
+  } else {
+    const c = await choose(t("Összefűzés"),
+      t("Csak {ok} videó jött le a {total} közül, ez kevés az összefűzéshez. Ha a hibás letöltéseket újrapróbálod, utána összefűzöm.", { ok, total: g.total }),
+      [t("Várok"), t("Mégse")]);
+    choice = c === 0 ? 1 : 2;
+  }
+  g.asking = false;
+  if (!downloads.groups[id]) return;
+  if (choice === 0) runGroup(g);
+  else if (choice === 1) g.waiting = true;
+  else dissolveGroup(g); // Cancel (or closed): the downloaded videos stay
+}
+
+/** The group ends (without merging): the downloaded videos stay separate. */
+function dissolveGroup(g: MergeGroup) {
+  delete downloads.groups[g.id];
+  for (const j of downloads.jobs) if (j.mergeGroup === g.id) j.mergeGroup = null;
+  refreshQueue();
+}
+
+/** Start the merge with the finished parts, in the group's order. If keeping the separate videos
+ *  was not asked for, they are deleted after a successful merge (from the Library too). */
+function runGroup(g: MergeGroup) {
+  const parts = [...g.parts].sort((a, b) => a.index - b.index);
+  dissolveGroup(g);
+  const paths = parts.map((p) => p.path);
+  const cleanup = g.keep ? null : { paths, entryIds: parts.map((p) => p.entryId).filter((x): x is string => !!x) };
+  startMerge({
+    paths, titles: parts.map((p) => p.title), scale: "largest", fade: g.fade, folder: g.folder,
+    name: g.name || t("{x} (egyben)", { x: parts[0].title }),
+  }, parts[0].thumb, cleanup);
 }

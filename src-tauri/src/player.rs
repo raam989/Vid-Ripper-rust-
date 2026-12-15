@@ -63,6 +63,24 @@ impl PlayerState {
     }
 }
 
+/// Where mpv's config file and control socket go. On Linux /tmp is shared by all users of the
+/// machine: there the user's own folder (XDG_RUNTIME_DIR, only they can reach it) is used, if set.
+/// On Mac and Windows temp_dir already belongs to the user.
+fn private_temp_dir() -> std::path::PathBuf {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if let Some(d) = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).filter(|d| d.is_dir()) {
+        return d;
+    }
+    std::env::temp_dir()
+}
+
+/// Write a new file; if it already exists (or a link stands in its place), error: we never
+/// overwrite another file.
+fn write_new(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    std::fs::OpenOptions::new().write(true).create_new(true).open(path)?.write_all(text.as_bytes())
+}
+
 fn cleanup(conf: &Path, ipc: &str) {
     let _ = std::fs::remove_file(conf);
     if !cfg!(windows) {
@@ -198,10 +216,11 @@ pub fn play(
         .unwrap_or_default()
         .as_millis();
     let pid = std::process::id();
-    let conf = std::env::temp_dir().join(format!("vidripper_mpv_{pid}_{stamp}.conf"));
-    std::fs::write(
+    let dir = private_temp_dir();
+    let conf = dir.join(format!("vidripper_mpv_{pid}_{stamp}.conf"));
+    write_new(
         &conf,
-        format!(
+        &format!(
             "SPACE cycle pause\nLEFT seek -5\nRIGHT seek 5\nUP add volume 5\n\
              DOWN add volume -5\nm cycle mute\nf cycle fullscreen\nESC set fullscreen no\n\
              ] cycle-values speed {SPEEDS}\n[ cycle-values !reverse speed {SPEEDS}\n\
@@ -212,7 +231,7 @@ pub fn play(
     let ipc = if cfg!(windows) {
         format!(r"\\.\pipe\vidripper_mpv_{pid}_{stamp}")
     } else {
-        std::env::temp_dir().join(format!("vidripper_mpv_{pid}_{stamp}.sock")).to_string_lossy().into_owned()
+        dir.join(format!("vidripper_mpv_{pid}_{stamp}.sock")).to_string_lossy().into_owned()
     };
     let volume = (opts.volume * 100.0).round().clamp(0.0, 130.0) as i64;
     let mut args: Vec<String> = vec![
@@ -447,10 +466,10 @@ impl Ipc {
     }
 }
 
-// ---------- the system default player ----------
+// ---------- the system's default player ----------
 
 /// Name of the default player for the file type (e.g. "QuickTime Player"), or None. Remembered per
-/// extension, since the lookup can be slow.
+/// extension, because the lookup can be slow.
 pub fn default_player_name(path: &str) -> Option<String> {
     let state: &PlayerState = &PLAYER;
     let ext = Path::new(path)

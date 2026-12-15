@@ -34,6 +34,7 @@ h1 { font-size: 22px; font-weight: 700; margin: 4px 0 4px; }
 /* red: filled (dangerous confirmation) and secondary with red text (Delete) */
 .btn.danger { background: var(--DANGER); color: #fff; border-color: transparent; font-weight: 700; }
 .btn.danger:hover:not(:disabled) { filter: brightness(1.08); }
+.btn.danger:disabled { background: var(--DISABLED_BG); color: var(--DISABLED_FG); }
 .btn.danger-text { color: var(--DANGER); }
 
 /* grey section title (GENERAL, IN PROGRESS, TODAY ...) */

@@ -18,10 +18,13 @@ pub struct AppState {
     pub language: String,
     /// running yt-dlp and ffmpeg processes (for cancel and quit)
     pub running: ytdlp::Running,
-    /// downloads in progress: id -> (folder, file name), so two downloads never get the same name
+    /// the downloads running now: id -> (folder, file name), so two downloads do not get the same
+    /// name
     pub taken: Mutex<HashMap<String, (String, String)>>,
     /// number of unfinished (running or waiting) downloads, reported by the UI
     pub unfinished: AtomicUsize,
+    /// number of running merges (we ask before quitting because of these too)
+    pub merging: AtomicUsize,
     /// the user confirmed quitting (even with running downloads)
     pub quit_ok: AtomicBool,
     /// the history (history.json), newest first
@@ -38,6 +41,7 @@ impl AppState {
             running: ytdlp::Running::default(),
             taken: Mutex::default(),
             unfinished: AtomicUsize::new(0),
+            merging: AtomicUsize::new(0),
             quit_ok: AtomicBool::new(false),
             history: Mutex::new(history),
             probed: Mutex::default(),

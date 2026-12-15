@@ -10,7 +10,7 @@
   import NavItem from "./NavItem.svelte";
 
   const SUPPORT_URL = "https://ko-fi.com/twosix989";
-  const RELEASES_PAGE = "https://github.com/raam989/Vid-Ripper-rust-/releases/latest";
+  const RELEASES_PAGE = "https://github.com/raam989/Vid-Ripper/releases/latest";
   const CREDIT = "app by 2six";
 
   // [page, icon, name, icon size]: at 14 px the ⚙ (from the Menlo font on Mac) is much smaller than

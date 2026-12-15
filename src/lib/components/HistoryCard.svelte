@@ -9,7 +9,7 @@
   import { app } from "../app.svelte";
   import { openUrl } from "@tauri-apps/plugin-opener";
   import { formatSize } from "../format";
-  import { defaultLabel, entryFacts, formatHistoryDate, playDefault, playEntry, siteLabel, thumbSrc, type Entry } from "../history.svelte";
+  import { defaultLabel, entryFacts, formatHistoryDate, isLocal, playDefault, playEntry, relinkEntry, siteLabel, thumbSrc, type Entry } from "../history.svelte";
   import { t } from "../i18n";
   import { confirm, message } from "../dialogs.svelte";
 
@@ -25,8 +25,11 @@
     const s = entry.title || entry.name || "";
     return s.length > 120 ? s.slice(0, 119) + "…" : s;
   });
+  // for a manually added file (no link) "Own file" instead of the website
+  const local = $derived(isLocal(entry));
+  const merged = $derived(entry.source === "merge");
   const line2 = $derived(
-    [String(entry.uploader || "").split(/\s+/).join(" ").trim(), siteLabel(entry.url)].filter(Boolean).join(" · "),
+    [String(entry.uploader || "").split(/\s+/).join(" ").trim(), merged ? t("Összefűzött videó") : local ? t("Saját fájl") : siteLabel(entry.url)].filter(Boolean).join(" · "),
   );
   const folder = $derived(entry.folder || String(entry.path || "").replace(/[\\/][^\\/]*$/, ""));
   let broken = $state(false);
@@ -103,8 +106,16 @@
       {#if line2}<div class="grey">{line2}</div>{/if}
       <div class="grey">{entryFacts(entry)}</div>
     </div>
-    <div class="status" class:missing class:fresh={!missing && fresh}>
-      {missing ? t("A fájl nem található") : fresh ? t("●  Új") : t("✓  Letöltve")}
+    <div class="side">
+      <div class="status" class:missing class:fresh={!missing && fresh}>
+        {missing ? t("A fájl nem található") : fresh ? t("●  Új") : merged ? t("✓  Elkészült") : local ? t("✓  Hozzáadva") : t("✓  Letöltve")}
+      </div>
+      <!-- new location of a missing file: file picker (hidden in selection mode) -->
+      {#if missing && !selMode}
+        <button class="btn secondary sm relink" onclick={(ev) => { ev.stopPropagation(); relinkEntry(entry); }}
+          onkeydown={(ev) => ev.stopPropagation()}>
+          {t("Hely megadása…")}</button>
+      {/if}
     </div>
   </div>
   {#if open && !selMode}
@@ -113,13 +124,16 @@
         <span class="k">{t("Fájl")}</span><span class="v">{entry.name}</span>
         <span class="k">{t("Mappa")}</span>
         <button class="v link" onclick={() => act(reveal)}>{folder}</button>
-        <span class="k">{t("Letöltve")}</span><span class="v">{formatHistoryDate(entry.date)}</span>
+        <span class="k">{merged ? t("Elkészült") : local ? t("Hozzáadva") : t("Letöltve")}</span><span class="v">{formatHistoryDate(entry.date)}</span>
         <span class="k">{t("Fájlméret")}</span>
         <span class="v">{typeof entry.size === "number" ? formatSize(entry.size, true) : t("ismeretlen")}</span>
-        <span class="k">{t("Eredeti link")}</span>
-        {#if entry.url}
-          <button class="v link" onclick={() => act(openLink)}>{entry.url}</button>
-        {:else}<span class="v">{t("nincs mentve")}</span>{/if}
+        <!-- a manually added file has no original link: the row is hidden -->
+        {#if !local}
+          <span class="k">{t("Eredeti link")}</span>
+          {#if entry.url}
+            <button class="v link" onclick={() => act(openLink)}>{entry.url}</button>
+          {:else}<span class="v">{t("nincs mentve")}</span>{/if}
+        {/if}
       </div>
       {#if missing}<div class="missing-msg">{t("A fájl nem található ezen az útvonalon.")}</div>{/if}
       <div class="acts">
@@ -167,7 +181,9 @@
   .info { flex: 1; min-width: 0; }
   .title { font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
   .grey { color: var(--GREY); font-size: 12px; margin-top: 4px; overflow-wrap: anywhere; }
-  .status { flex: none; margin-left: 12px; font-size: 12px; font-weight: 700; color: var(--GREY); white-space: nowrap; }
+  .side { flex: none; margin-left: 12px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+  .relink { white-space: nowrap; }
+  .status { flex: none; font-size: 12px; font-weight: 700; color: var(--GREY); white-space: nowrap; }
   .status.missing { color: var(--DANGER); }
   .status.fresh { color: var(--OK); animation: appear 0.45s ease-out; }
   @keyframes appear { from { opacity: 0; } }

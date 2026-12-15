@@ -70,6 +70,22 @@ export async function checkUpdate(manual = false) {
   }
 }
 
+/** The text of an install error from the Rust side's codes (updater.rs); network errors are
+ *  explained by explainError, an unknown error shows its raw text. */
+function installErrorText(err: string): string {
+  const code = err.split(":")[0].trim();
+  const known: Record<string, string> = {
+    checksum: t("A letöltött fájl sérült (nem egyezik az ellenőrzőösszege). Próbáld újra később."),
+    nochecksum: t("Az ellenőrzőösszeg nem olvasható, ezért nem telepítem. Próbáld újra később."),
+    notinpackage: t("A letöltött csomagban nincs meg a program. Próbáld újra később."),
+    nostart: t("Az új verzió nem indul el ezen a gépen, ezért a régi marad."),
+    inuse: t("A régi verzió most használatban van. Próbáld újra, amikor nem fut letöltés."),
+  };
+  if (known[code]) return known[code];
+  if (err.includes("http") || err.includes("dns")) return explainError(err)[0];
+  return err;
+}
+
 /** Download and install all newer versions one after another (yt-dlp first, then deno). */
 export async function installUpdate() {
   if (!anyNewer() || updates.busy) return;
@@ -92,7 +108,7 @@ export async function installUpdate() {
         done.push(`${name} ${ver}`);
       } catch (e) {
         updates.status = t("A frissítés nem sikerült.");
-        const text = String(e).includes("http") || String(e).includes("dns") ? explainError(String(e))[0] : String(e);
+        const text = installErrorText(String(e));
         message("error", t("A(z) {name} frissítése nem sikerült.\n\n", { name }) + text);
         return; // do not start the rest: the cause (e.g. no internet) is probably the same there
       }

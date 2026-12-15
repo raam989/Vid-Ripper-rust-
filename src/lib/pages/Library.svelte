@@ -10,13 +10,17 @@
   import { updateSettings } from "../app.svelte";
   import { fmtMb } from "../format";
   import {
-    checkMissing, groupOf, HIST_PAGE, history, historyLabel, historyView, setEntries,
+    addLocalFiles, cancelScan, checkMissing, groupOf, HIST_PAGE, history, historyLabel, historyView, missingCount, scanMissing, setEntries,
     type Entry, type Kind, type Sort,
   } from "../history.svelte";
   import { t } from "../i18n";
   import EmptyState from "../components/EmptyState.svelte";
   import HistoryCard from "../components/HistoryCard.svelte";
   import JobCard from "../components/JobCard.svelte";
+  import MergeCard from "../components/MergeCard.svelte";
+  import MergeDialog from "../components/MergeDialog.svelte";
+  import { merges, openMergeDialog } from "../merges.svelte";
+  import { showToast } from "../toasts.svelte";
   import LockOverlay from "../components/LockOverlay.svelte";
   import PopupMenu from "../components/PopupMenu.svelte";
   import { lock } from "../lock.svelte";
@@ -142,6 +146,30 @@
     if (selMode && history.openId) collapse(history.openId);
   }
 
+  // ---------- merge ----------
+  /** The selected videos into the merge dialog, in the Library's current order. */
+  function mergeSelected() {
+    const items = view.filter((e) => sel.has(e.id)).map((e) => ({ path: e.path, title: e.title || e.name, thumb: e.thumb }));
+    openMergeDialog(items);
+  }
+
+  function closeMerge(started: boolean) {
+    merges.dialog = null;
+    if (started && selMode) toggleSelectMode();
+  }
+
+  // Cmd+K "Merge videos…": with a selection the dialog opens right away; without one, selection
+  // mode
+  $effect(() => {
+    if (!merges.request) return;
+    merges.request = false;
+    if (selMode && sel.size) mergeSelected();
+    else {
+      if (!selMode) toggleSelectMode();
+      showToast({ title: t("Jelöld ki az összefűzendő videókat"), message: t("Utána nyomd meg az Összefűzés gombot.") });
+    }
+  });
+
   function selectAll() {
     if (!selMode) toggleSelectMode();
     for (const e of view) sel.add(e.id);
@@ -242,25 +270,53 @@
     </div>
     <button class="btn sm" class:primary={selMode} class:secondary={!selMode} onclick={toggleSelectMode}>{t("Kijelölés")}</button>
   {/if}
+  {#if app.settings.history_limit !== 0}
+    <button class="btn secondary sm" disabled={history.adding !== null} onclick={() => addLocalFiles()}>{t("Videó hozzáadása…")}</button>
+  {/if}
+  <!-- only if a file is missing: search a folder with its subfolders -->
+  {#if missingCount() && history.scanDirs === null}
+    <button class="btn secondary sm" onclick={scanMissing}>{t("Hiányzók keresése mappában… ({n})", { n: missingCount() })}</button>
+  {/if}
   {#if hasDone}<button class="btn secondary sm" onclick={clearDoneJobs}>{t("Készek eltávolítása")}</button>{/if}
   <span class="grow"></span>
   <button class="btn sm" class:primary={app.settings.speed_limit_on} class:secondary={!app.settings.speed_limit_on} onclick={toggleSpeed}>{speedLabel}</button>
 </div>
 
+{#if history.adding !== null}
+  <!-- adding videos from the computer: ffprobe and thumbnail for each file -->
+  <div class="selbar">
+    <span class="spin" aria-hidden="true"></span>
+    <span class="sellabel">{t("Videók hozzáadása… ({done}/{total})", { done: history.adding[0], total: history.adding[1] })}</span>
+  </div>
+{/if}
+
+{#if history.scanDirs !== null}
+  <!-- progress of the folder search (can take long for a big folder or on a NAS) -->
+  <div class="selbar">
+    <span class="spin" aria-hidden="true"></span>
+    <span class="sellabel">{t("Hiányzó videók keresése… ({n} mappa átnézve)", { n: history.scanDirs })}</span>
+    <button class="btn secondary sm" onclick={cancelScan}>{t("Mégse")}</button>
+  </div>
+{/if}
+
 {#if selMode}
   <div class="selbar">
     <span class="sellabel">{sel.size ? t("{n} videó kijelölve", { n: sel.size }) : t("Kattints a kártyákra a kijelöléshez")}</span>
     <button class="btn secondary sm" onclick={selectAll}>{t("Mind kijelölése")}</button>
+    <button class="btn sm primary" disabled={!sel.size} onclick={mergeSelected}>
+      {sel.size ? t("Összefűzés… ({n})", { n: sel.size }) : t("Összefűzés…")}</button>
     <button class="btn sm danger" disabled={!sel.size} onclick={() => deleteEntries([...sel])}>
       {sel.size ? t("Törlés ({n})", { n: sel.size }) : t("Törlés")}</button>
     <button class="btn secondary sm" onclick={toggleSelectMode}>{t("Kész")}</button>
   </div>
 {/if}
 
-{#if downloads.jobs.length}
+{#if downloads.jobs.length || merges.jobs.length}
   <div class="jobs" class:dim={selMode}>
-    <div class="section"><span class="group-title">{t("FOLYAMATBAN")}</span><span class="par">{parallelText}</span></div>
-    <!-- the newest download goes to the top -->
+    <div class="section"><span class="group-title">{t("FOLYAMATBAN")}</span>
+      {#if downloads.jobs.length}<span class="par">{parallelText}</span>{/if}</div>
+    <!-- merges on top, downloads below them; the newest goes to the top -->
+    {#each [...merges.jobs].reverse() as job (job.id)}<MergeCard {job} />{/each}
     {#each [...downloads.jobs].reverse() as job (job.id)}<JobCard {job} />{/each}
   </div>
 {/if}
@@ -285,7 +341,7 @@
   {#if entries.length && !view.length}
     <EmptyState kind="search" title={t("Nincs találat")}
       hint={kind !== "all" ? t("Próbálj másik kifejezést vagy szűrést.") : t("Próbálj másik kifejezést.")} />
-  {:else if !entries.length && !downloads.jobs.length}
+  {:else if !entries.length && !downloads.jobs.length && !merges.jobs.length}
     {#if app.settings.history_limit === 0}
       <EmptyState kind="clock" title={t("Az előzmények ki vannak kapcsolva")} hint={t("A Beállításokban bekapcsolhatod.")} />
     {:else}
@@ -296,6 +352,10 @@
     <div class="clear"><button class="btn secondary sm danger-text" onclick={clearHistory}>{t("Összes előzmény törlése")}</button></div>
   {/if}
 </div>
+{/if}
+
+{#if merges.dialog && !lock.locked}
+  <MergeDialog items={merges.dialog} onclose={closeMerge} />
 {/if}
 
 <style>
@@ -310,6 +370,11 @@
     display: flex; align-items: center; gap: 6px; background: var(--PANEL); border: 1px solid var(--ACCENT);
     border-radius: calc(var(--radius) + 4px); padding: 8px 14px; margin-bottom: 8px;
   }
+  .spin {
+    width: 13px; height: 13px; border-radius: 50%; flex: none; margin-right: 4px; color: var(--ACCENT);
+    border: 2px solid currentColor; border-right-color: transparent; animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
   .sellabel { flex: 1; font-size: 13px; font-weight: 700; }
   .jobs { margin-bottom: 10px; }
   .jobs.dim { opacity: 0.5; }

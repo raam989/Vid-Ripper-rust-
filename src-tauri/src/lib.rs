@@ -5,6 +5,7 @@
 //! - `state`: shared app state; `window`: main window and Mac menu
 //! - `settings`, `history`, `queue`, `lock`: saved data (same format as the Python version)
 //! - `ytdlp`, `media`, `sponsor`: fetching, downloading, post-processing
+//! - `merge`: merging videos into one file
 //! - `player`, `tools`, `system`, `paths`, `updater`, `icon`: playback, external tools, platform
 //!   code, data folder, yt-dlp and app updates, icon
 //! - `selftest`: the `--selftest` flag (checks a build)
@@ -15,6 +16,7 @@ mod history;
 mod icon;
 mod lock;
 mod media;
+mod merge;
 mod paths;
 mod player;
 mod queue;
@@ -35,9 +37,9 @@ use tauri::{Manager, RunEvent, WindowEvent};
 
 use state::AppState;
 
-/// App version. A "-dev" suffix marks the developer build.
-pub const APP_VERSION: &str = "6.0";
-/// The developer build is a separate app: different name, separate data folder.
+/// The app's version. "-dev" marks the developer build.
+pub const APP_VERSION: &str = "6.1";
+/// The developer build is a separate app: another name, its own data folder.
 pub const IS_DEV: bool = const_contains(APP_VERSION, "-dev");
 pub const APP_NAME: &str = if IS_DEV { "Vid-Ripper Dev" } else { "Vid-Ripper" };
 
@@ -115,6 +117,15 @@ pub fn run() {
             commands::history_remove,
             commands::history_set_limit,
             commands::history_check,
+            commands::history_relink,
+            commands::history_scan,
+            commands::history_scan_cancel,
+            commands::history_add_local,
+            // merging
+            commands::merge_probe,
+            commands::merge_plan,
+            commands::start_merge,
+            commands::delete_merge_parts,
             commands::save_thumb,
             // playback
             commands::play_mpv,

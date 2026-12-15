@@ -6,8 +6,9 @@
   import { app, updateSettings } from "../app.svelte";
   import { downloads } from "../downloads.svelte";
   import { fold } from "../history.svelte";
-  import { history, historyLabel, matches, openEntries } from "../history.svelte";
+  import { addLocalFiles, history, historyLabel, matches, openEntries } from "../history.svelte";
   import { lock } from "../lock.svelte";
+  import { merges } from "../merges.svelte";
   import { THEME_STYLES } from "../theme";
   import { t } from "../i18n";
 
@@ -31,6 +32,11 @@
       }],
       [t("Újdonságok ebben a verzióban"), t("Művelet"), () => (app.dialog = "changelog")],
     ];
+    // not when locked or when the Library is turned off
+    if (!lock.locked && app.settings.history_limit !== 0) {
+      cmds.splice(4, 0, [t("Videó hozzáadása a Könyvtárhoz"), t("Művelet"), () => addLocalFiles()]);
+      cmds.splice(5, 0, [t("Videók összefűzése…"), t("Művelet"), () => { app.page = "hist"; merges.request = true; }]);
+    }
     for (const [key, label] of THEME_STYLES) cmds.push([t("Téma: {label}", { label: t(label) }), t("Téma"), () => updateSettings({ style: key })]);
     cmds.push([t("Megjelenés: Sötét"), t("Téma"), () => updateSettings({ theme: "dark" })]);
     cmds.push([t("Megjelenés: Világos"), t("Téma"), () => updateSettings({ theme: "light" })]);

@@ -21,6 +21,13 @@ pub fn set_resource_dir(dir: PathBuf) {
     let _ = RESOURCE_DIR.set(plain_path(dir));
 }
 
+/// For manual tests: the bundled tools in the `target/debug` folder (the build copies them there).
+/// It cannot be worked out from the test binary's location, because newer Cargo puts it elsewhere.
+#[cfg(test)]
+pub fn use_debug_tools() {
+    set_resource_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("debug"));
+}
+
 /// On Windows Tauri returns the resource folder in `\\?\D:\...` ("verbatim") form. yt-dlp (Python)
 /// does not handle it well: e.g. its crypto module (Cryptodome) fails to load. The plain form
 /// (`D:\...`, on a network `\\host\share\...`) works everywhere.

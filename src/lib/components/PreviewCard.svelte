@@ -1,6 +1,7 @@
 <script lang="ts">
-  // Preview of the fetched video: thumbnail, title and detail rows; it fades in when it appears.
-  let { title, thumbnail = "", rows }: { title: string; thumbnail?: string; rows: [string, string][] } = $props();
+  // Preview of the fetched video: thumbnail, title and data rows; fades in when it appears.
+  import type { Snippet } from "svelte";
+  let { title, thumbnail = "", rows, children }: { title: string; thumbnail?: string; rows: [string, string][]; children?: Snippet } = $props();
   let broken = $state(false);
 </script>
 
@@ -13,6 +14,7 @@
     {#each rows as [label, value] (label)}
       <div class="row"><span class="label">{label}:</span> <span>{value}</span></div>
     {/each}
+    {@render children?.()}
   </div>
 </div>
 

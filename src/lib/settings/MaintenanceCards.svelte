@@ -23,6 +23,7 @@
   </Card>
 </div>
 
+
 <Card title={t("Újdonságok")} info={t("Visszamenőleges verziótörténet az utókor számára.")}>
   <div class="btns">
     <button class="btn secondary" onclick={() => (app.dialog = "changelog")}>{t("Verziótörténet")}</button>

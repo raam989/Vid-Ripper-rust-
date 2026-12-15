@@ -174,17 +174,25 @@ pub fn remap_chapters(chapters: &[(f64, f64, String)], kept: &[(f64, f64, f64)],
         .collect()
 }
 
-// ---------- file info (ffprobe) ----------
+// ---------- file data (ffprobe) ----------
 
 #[derive(Debug, Default)]
 pub struct Probe {
+    /// the container name(s) by ffprobe (e.g. "mov,mp4,m4a,3gp,3g2,mj2", "image2" for an image)
+    pub format_name: String,
     pub duration: f64,
     pub bit_rate: i64,
-    /// (width, height, fps, pixel format, bitrate); the cover image does not count
+    /// (width, height, frame rate, pixel format, bitrate) – the cover image does not count
     pub video: Option<(u32, u32, f64, String, i64)>,
     /// audio sample rate
     pub audio: Option<u32>,
-    /// index of the embedded cover image among the streams
+    /// video and audio codec (e.g. "h264", "aac"), number of audio channels, and the video's
+    /// transfer curve ("smpte2084" or "arib-std-b67" for HDR)
+    pub vcodec: String,
+    pub acodec: String,
+    pub channels: u32,
+    pub transfer: String,
+    /// index of the embedded cover image among the file's streams
     pub cover: Option<usize>,
     pub tags: Vec<(String, String)>,
     pub chapters: Vec<(f64, f64, String)>,
@@ -192,17 +200,14 @@ pub struct Probe {
 
 pub fn probe(path: &Path) -> Option<Probe> {
     let ffprobe = tools::find("ffprobe")?;
-    let out = quiet_command(&ffprobe.to_string_lossy())
-        .args(["-v", "error", "-print_format", "json", "-show_streams", "-show_format", "-show_chapters"])
-        .arg(path)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    let d: Value = serde_json::from_slice(&out.stdout).ok()?;
+    let mut cmd = quiet_command(&ffprobe.to_string_lossy());
+    cmd.args(["-v", "error", "-print_format", "json", "-show_streams", "-show_format", "-show_chapters"]).arg(path);
+    let out = crate::system::output_with_timeout(&mut cmd, crate::system::PROBE_LIMIT)?;
+    let d: Value = serde_json::from_slice(&out).ok()?;
     let num = |v: &Value| v.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| v.as_f64());
     let fmt = &d["format"];
     let mut p = Probe {
+        format_name: fmt["format_name"].as_str().unwrap_or("").to_string(),
         duration: num(&fmt["duration"]).unwrap_or(0.0),
         bit_rate: num(&fmt["bit_rate"]).unwrap_or(0.0) as i64,
         ..Default::default()
@@ -226,6 +231,8 @@ pub fn probe(path: &Path) -> Option<Probe> {
                 .and_then(|(n, d)| Some(n.parse::<f64>().ok()? / d.parse::<f64>().ok().filter(|d| *d != 0.0)?))
                 .filter(|f| (1.0..=240.0).contains(f))
                 .unwrap_or(30.0);
+            p.vcodec = st["codec_name"].as_str().unwrap_or("").to_string();
+            p.transfer = st["color_transfer"].as_str().unwrap_or("").to_string();
             p.video = Some((
                 st["width"].as_u64()? as u32,
                 st["height"].as_u64()? as u32,
@@ -235,6 +242,8 @@ pub fn probe(path: &Path) -> Option<Probe> {
             ));
         } else if kind == "audio" && p.audio.is_none() {
             p.audio = Some(num(&st["sample_rate"]).unwrap_or(48000.0) as u32);
+            p.acodec = st["codec_name"].as_str().unwrap_or("").to_string();
+            p.channels = st["channels"].as_u64().unwrap_or(2) as u32;
         }
     }
     for ch in d["chapters"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
@@ -290,10 +299,11 @@ pub fn make_card(path: &Path, width: u32, height: u32, text: &str) -> Result<(),
 
 // ---------- ffmpeg ----------
 
-/// ffmpeg metadata file: the file tags (title, artist ...) and the chapters.
-fn ffmetadata(tags: &[(String, String)], chapters: &[(f64, f64, String)]) -> String {
+/// ffmpeg's metadata file: the file's tags (title, artist ...) and the chapters.
+pub(crate) fn ffmetadata(tags: &[(String, String)], chapters: &[(f64, f64, String)]) -> String {
     let esc = |s: &str| {
         s.chars()
+            .filter(|c| *c != '\r')
             .flat_map(|c| match c {
                 '=' | ';' | '#' | '\\' | '\n' => vec!['\\', c],
                 _ => vec![c],
@@ -315,7 +325,7 @@ fn ffmetadata(tags: &[(String, String)], chapters: &[(f64, f64, String)]) -> Str
 }
 
 /// Run ffmpeg with progress (-progress pipe:1). Can be cancelled with `key` (Running).
-fn run_ffmpeg(args: &[String], running: &Running, key: &str, total: f64, progress: &dyn Fn(f64)) -> Result<(), String> {
+pub(crate) fn run_ffmpeg(args: &[String], running: &Running, key: &str, total: f64, progress: &dyn Fn(f64)) -> Result<(), String> {
     let ffmpeg = tools::find("ffmpeg").ok_or("ffmpeg")?;
     let mut cmd = quiet_command(&ffmpeg.to_string_lossy());
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -549,6 +559,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn metaadat_kodolas() {
+        let m = ffmetadata(&[("title".into(), "a=b;c\r\nd".into())], &[(0.0, 1.5, "x#y".into())]);
+        assert!(m.contains("title=a\\=b\\;c\\\nd\n"), "{m}");
+        assert!(m.contains("title=x\\#y\n") && !m.contains('\r'));
+    }
+
+    #[test]
     fn reszek_osszevonasa() {
         // Python test: test_merge_cut_ranges
         let segs = vec![
@@ -589,8 +606,7 @@ mod tests {
     #[ignore]
     fn vagas_valodi() {
         use crate::ytdlp::{JobEvent, JobSpec, run_job};
-        let debug = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().to_path_buf();
-        tools::set_resource_dir(debug);
+        tools::use_debug_tools();
         let running = Running::default();
         let dir = tempfile::tempdir().unwrap();
         for audio in [false, true] {

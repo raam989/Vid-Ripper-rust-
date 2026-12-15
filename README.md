@@ -7,7 +7,7 @@ quality, and the app does the rest. Built on [yt-dlp](https://github.com/yt-dlp/
 [FFmpeg](https://ffmpeg.org) and [mpv](https://mpv.io), with an interface in English,
 Hungarian and German.
 
-Version 6.0 is a full rewrite in Rust ([Tauri 2](https://tauri.app) and Svelte). Settings,
+Since version 6.0 the app is a full rewrite in Rust ([Tauri 2](https://tauri.app) and Svelte). Settings,
 history and the password of the earlier Python version carry over.
 
 [Magyar leírás lent](#magyarul)
@@ -25,8 +25,11 @@ history and the password of the earlier Python version carry over.
 - Cut sponsored segments from YouTube videos ([SponsorBlock](https://sponsor.ajay.app)), optionally with a short fade
 - Cover image, title and chapters embedded in the files
 - Several downloads at once with a queue, and an optional speed limit
+- Several videos on the Downloader at once, with a common quality
+- Merge videos into one file, while downloading or later from the Library: each video becomes a chapter, with an optional fade between them
 - Watch videos online without downloading them, in mpv
 - Searchable, sortable history that can be locked with a password
+- Add videos and music already on your computer to the Library, and find moved videos again
 - Warning when a link was already downloaded
 - Quick search menu (Cmd/Ctrl+K)
 - Four themes, dark and light mode
@@ -106,7 +109,7 @@ kiválasztod a minőséget, a többit az app intézi. A háttérben a
 [yt-dlp](https://github.com/yt-dlp/yt-dlp), az [FFmpeg](https://ffmpeg.org) és az
 [mpv](https://mpv.io) dolgozik, a felület magyarul, angolul és németül is elérhető.
 
-A 6.0 változat Rustban újraírt app ([Tauri 2](https://tauri.app) és Svelte). A korábbi
+A 6.0 változattól Rustban újraírt app ([Tauri 2](https://tauri.app) és Svelte). A korábbi
 Python változat beállításai, előzményei és jelszava átjönnek.
 
 ### Mit tud?
@@ -120,8 +123,11 @@ Python változat beállításai, előzményei és jelszava átjönnek.
 - Szponzorált részek kivágása YouTube videókból ([SponsorBlock](https://sponsor.ajay.app)), akár rövid áttűnéssel
 - Borítókép, cím és fejezetek a letöltött fájlokban
 - Egyszerre több letöltés várakozási sorral, igény szerint sebességkorláttal
+- Több videó egyszerre a Letöltőn, közös minőséggel
+- Videók összefűzése egy fájlba, már letöltéskor vagy később a Könyvtárból: minden videó egy fejezet, a videók között választható elsötétüléssel
 - Videók megnézése letöltés nélkül, az mpv-ben
 - Kereshető, rendezhető előzmények, jelszavas védelemmel
+- A gépen lévő videók és zenék is a Könyvtárba tehetők, és az áthelyezett videók újra megtalálhatók
 - Figyelmeztetés a már letöltött linkekre
 - Gyors keresőmenü (Cmd/Ctrl+K)
 - Négy téma, sötét és világos módban

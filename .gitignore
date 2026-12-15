@@ -9,5 +9,5 @@ node_modules
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 
-# a letöltött külső eszközök (scripts/fetch-tools.mjs)
+# the downloaded external tools (scripts/fetch-tools.mjs)
 /src-tauri/binaries/

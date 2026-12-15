@@ -38,6 +38,41 @@ pub fn lossy_lines<R: std::io::Read>(reader: R) -> impl Iterator<Item = String> 
     })
 }
 
+/// Time limit for ffprobe (it only reads the start of the file, but on a slow NAS even that can
+/// take a while).
+pub const PROBE_LIMIT: Duration = Duration::from_secs(30);
+/// Time limit for grabbing one frame (thumbnail); seeking to 10% takes longer in a big file.
+pub const FRAME_LIMIT: Duration = Duration::from_secs(60);
+
+/// Run an external program with a time limit: its output (stdout), or None if it did not start or
+/// ran past the limit (then it is stopped). Input is closed, the error output is dropped. A
+/// separate thread reads the output, so a large output (e.g. a PNG image) cannot block the program.
+/// Needed because a damaged file or a slow NAS can make ffprobe/ffmpeg wait forever, and the UI
+/// progress (e.g. "Add video…") would get stuck.
+pub fn output_with_timeout(cmd: &mut Command, limit: Duration) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.read_to_end(&mut buf);
+        buf
+    });
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if start.elapsed() < limit => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    reader.join().ok()
+}
+
 /// Run a short command for at most 1.5 s: (success, output).
 #[allow(dead_code)]
 fn run_quiet(program: &str, args: &[&str]) -> (bool, String) {
@@ -255,6 +290,24 @@ pub fn disk_free(path: &std::path::Path) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A large output (more than the pipe's 64 kB) does not block the program, and the time limit
+    /// stops a run that takes too long.
+    #[cfg(unix)]
+    #[test]
+    fn idokorlatos_futtatas() {
+        let mut big = Command::new("head");
+        big.args(["-c", "1000000", "/dev/zero"]);
+        let out = output_with_timeout(&mut big, Duration::from_secs(10)).unwrap();
+        assert_eq!(out.len(), 1_000_000);
+        let start = Instant::now();
+        let mut slow = Command::new("sleep");
+        slow.arg("10");
+        assert!(output_with_timeout(&mut slow, Duration::from_millis(300)).is_none());
+        assert!(start.elapsed() < Duration::from_secs(3));
+        let mut missing = Command::new("nincs-ilyen-program-xyz");
+        assert!(output_with_timeout(&mut missing, Duration::from_secs(1)).is_none());
+    }
 
     #[test]
     fn hibas_utf8_sorok() {

@@ -2,10 +2,10 @@
 // "licenses" folder in the finished app). Runs in the build after fetch-tools.mjs.
 // LICENSE.txt, THIRD_PARTY_LICENSES.md, licenses/*.txt: from the repo
 // ffmpeg-LICENSE.txt: from the ffmpeg package (fetch-tools.mjs puts it into binaries)
-//   mpv-LICENSE.txt, mac-media-libraries.txt: Mac only, the Homebrew mpv's license and the list of
-//     bundled libraries (also from fetch-tools.mjs)
+// mpv-LICENSE.txt, mac-media-libraries.txt: Mac only, the Homebrew mpv's license and the list of
+// bundled libraries (also from fetch-tools.mjs)
 // rust-crates.txt: name, version and license of every Rust crate included, with its own license
-//   files (with the copyright notices); identical texts only once
+// files (with the copyright notices); identical texts only once
 // npm-packages.txt: the same for the UI's JavaScript packages
 // Usage: node scripts/licenses.mjs
 import { createHash } from "node:crypto";
@@ -55,7 +55,7 @@ function writeReport(file, title, packages) {
     lines.push("", "-".repeat(78), `Used by: ${names.join(", ")}`, "-".repeat(78), "", text);
   }
   writeFileSync(join(out, file), lines.join("\n") + "\n");
-  console.log(`kész: ${file} (${packages.length} csomag, ${groups.size} különböző szöveg)`);
+  console.log(`done: ${file} (${packages.length} packages, ${groups.size} different texts)`);
 }
 
 // ---------- Rust ----------

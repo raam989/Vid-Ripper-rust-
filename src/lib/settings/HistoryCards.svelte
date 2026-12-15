@@ -91,6 +91,7 @@
     message={t("A jelszó megadása után az előzmények újra jelszó nélkül elérhetők.")} validate={validateDisable} onresult={onPassword} />
 {/if}
 
+
 <style>
   .on { font-size: 13px; margin: 6px 0 0; }
   .btns { display: flex; gap: 8px; margin-top: 10px; }

@@ -175,7 +175,7 @@ fn error_text(stderr: &str) -> String {
     lines[lines.len().saturating_sub(3)..].join("\n")
 }
 
-// ---------- fetching info ----------
+// ---------- fetching ----------
 
 /// What the UI gets about the fetched video (the full -J output can be hundreds of kB).
 #[derive(Serialize)]
@@ -437,8 +437,8 @@ fn sniff_best(
 
 // ---------- temporary folders ----------
 
-/// Parent of the downloads' temp folders. If the given folder cannot be used (e.g. the external
-/// disk is missing), the default one.
+/// The parent of the downloads' temporary folders. If the given folder cannot be used (for example
+/// the external disk is missing), the default one.
 fn temp_parent(base: Option<&str>) -> PathBuf {
     if let Some(base) = base {
         let p = Path::new(base);
@@ -458,8 +458,8 @@ fn fs_writable(dir: &Path) -> bool {
     ok
 }
 
-/// A new empty temp folder for a download (job_...).
-fn make_job_temp(base: Option<&str>, job_id: &str) -> std::io::Result<PathBuf> {
+/// A new, empty temporary folder for one download (job_...).
+pub(crate) fn make_job_temp(base: Option<&str>, job_id: &str) -> std::io::Result<PathBuf> {
     let parent = temp_parent(base);
     std::fs::create_dir_all(&parent)?;
     let stamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
@@ -489,7 +489,7 @@ pub fn cleanup_old_temp(base: Option<&str>) {
 
 // ---------- downloading ----------
 
-/// A download, as the UI sends it.
+/// A download's data, as the UI sends it.
 #[derive(serde::Deserialize, Clone, Default)]
 pub struct JobSpec {
     pub id: String,
@@ -1208,12 +1208,8 @@ mod tests {
     #[test]
     #[ignore]
     fn valodi_letoltes() {
-        // tauri-build copies the bundled yt-dlp and deno into target/debug
-        let debug = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().to_path_buf();
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let mut dirs = vec![debug];
-        dirs.extend(std::env::split_paths(&path));
-        unsafe { std::env::set_var("PATH", std::env::join_paths(dirs).unwrap()) };
+        // tauri-build copies the bundled yt-dlp and deno into the target/debug folder
+        tools::use_debug_tools();
         println!("yt-dlp: {:?}, deno: {:?}", tools::find("yt-dlp"), tools::find("deno"));
         let running = Running::default();
         let url = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
@@ -1285,8 +1281,7 @@ mod tests {
     #[test]
     #[ignore]
     fn extrak() {
-        let debug = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().to_path_buf();
-        tools::set_resource_dir(debug);
+        tools::use_debug_tools();
         let running = Running::default();
         let dir = tempfile::tempdir().unwrap();
         let collect = || {
@@ -1329,8 +1324,7 @@ mod tests {
     #[test]
     #[ignore]
     fn elo_felvetel() {
-        let debug = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().to_path_buf();
-        tools::set_resource_dir(debug);
+        tools::use_debug_tools();
         let from_start = std::env::var("VR_FROM_START").is_ok();
         let only_windows = std::env::var("VR_ONLY_WINDOWS").is_ok();
         for windows_mode in if only_windows { vec![true] } else { vec![false, true] } {
@@ -1387,8 +1381,7 @@ mod tests {
     #[test]
     #[ignore]
     fn korlat_valtas() {
-        let debug = std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().to_path_buf();
-        tools::set_resource_dir(debug);
+        tools::use_debug_tools();
         let running = Arc::new(Running::default());
         running.set_limit(Some(500_000), 1, &[]);
         let dir = tempfile::tempdir().unwrap();

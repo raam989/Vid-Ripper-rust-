@@ -1,15 +1,15 @@
 [package]
 name = "vid-ripper"
-# A Cargo csak "szabályos" verziót fogad el (5.2.0-rN), ezért az app saját verziója
-# (5.2r-dev1) a src/lib.rs APP_VERSION állandójában van, ez csak a csomagé.
-version = "6.0.0"
+# Cargo accepts only semver versions, so the app's own version is the APP_VERSION constant
+# in src/lib.rs; this one is only the package version.
+version = "6.1.0"
 description = "Vid-Ripper: video and music downloader"
 authors = ["2six"]
 license = "MIT"
 edition = "2024"
 
 [lib]
-# A "_lib" utótag a Windowsos névütközés miatt kell (lásd cargo#8519)
+# The "_lib" suffix avoids a name clash on Windows (see cargo#8519)
 name = "vid_ripper_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
@@ -22,28 +22,31 @@ tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"
 serde = { version = "1", features = ["derive"] }
-# preserve_order: a settings.json kulcsai ugyanabban a sorrendben maradnak, mint a Pythonban
+# preserve_order: the keys of settings.json keep the same order as in the Python version
 serde_json = { version = "1", features = ["preserve_order"] }
 regex = "1"
 sys-locale = "0.3"
 chrono = "0.4"
-# bélyegképek: letöltés (ureq), átméretezés és JPEG mentés (image), fájlnév (sha1)
+# thumbnails: download (ureq), resize and save as JPEG (image), file name (sha1)
 ureq = "3"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 sha1 = "0.10"
-# SponsorBlock: a kérésben a videóazonosító SHA-256 hash-eleje megy (sha2); a feliratos
-# kártya rajzolása (imageproc + ab_glyph betűkezelés)
+# SponsorBlock: the request sends the start of the video ID's SHA-256 hash (sha2); drawing
+# the caption card (imageproc + ab_glyph for fonts)
 sha2 = "0.10"
 imageproc = { version = "0.25", default-features = false }
 ab_glyph = "0.2"
-# a yt-dlp frissítés kicsomagolása (a mappás yt-dlp zip-ben jön)
+# unpacking the yt-dlp update (the folder build of yt-dlp comes as a zip)
 zip = { version = "2", default-features = false, features = ["deflate"] }
-# jelszó: PBKDF2-HMAC-SHA256 (a Python változattal azonos formátum), véletlen só
+# password: PBKDF2-HMAC-SHA256 (same format as the Python version), random salt
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 getrandom = "0.3"
+# searching for missing files: file names in one normalized (NFC) form, because network
+# drives (NAS) often return accented letters decomposed (NFD)
+unicode-normalization = "0.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# a Dock ikon cseréje (NSApplication setApplicationIconImage:)
+# changing the Dock icon (NSApplication setApplicationIconImage:)
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
@@ -58,7 +61,7 @@ windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "W
 [dev-dependencies]
 tempfile = "3"
 
-# a jelszó ellenőrzése (200 000 kör) fejlesztői fordításban is gyors legyen
+# checking the password (200,000 rounds) should be fast in debug builds too
 [profile.dev.package.sha2]
 opt-level = 3
 [profile.dev.package.pbkdf2]

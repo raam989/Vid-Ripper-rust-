@@ -2,17 +2,17 @@
 // own.
 // yt-dlp: on every system (from the official GitHub release, checked against SHA2-256SUMS).
 // The folder ("onedir") build is used: the single-file one unpacks itself for ~3 s on every start,
-//     which slowed down fetching and downloading. The folder goes to src-tauri/binaries/yt-dlp/ and
-//     is bundled as a Tauri "resource".
+// which slowed down fetching and downloading. The folder goes to src-tauri/binaries/yt-dlp/ and
+// is bundled as a Tauri "resource".
 // deno: on every system (yt-dlp needs a JavaScript runtime for YouTube, deno is the recommended
-//   one; without it YouTube downloads run in a legacy mode and formats may be missing)
+// one; without it YouTube downloads run in a legacy mode and formats may be missing)
 // ffmpeg, ffprobe: on Windows and Linux from ready-made builds (see below); on Mac together with
-//   mpv from the build machine's Homebrew (see collectMacMedia).
+// mpv from the build machine's Homebrew (see collectMacMedia).
 // mpv: on Windows (shinchiro/mpv-winbuild-cmake, + vulkan-1.dll if missing) and on Linux (the
-//   system mpv with its libraries, via linuxdeploy; first: sudo apt install mpv). Both go to
-//   src-tauri/binaries/mpv/ (Tauri "resource"). On Mac: the build machine's Homebrew ffmpeg,
-//   ffprobe and mpv with their libraries (dylibbundler), in src-tauri/binaries/media/ (Tauri
-//   "resource", Contents/Resources/media in the app). First: brew install ffmpeg mpv dylibbundler
+// system mpv with its libraries, via linuxdeploy; first: sudo apt install mpv). Both go to
+// src-tauri/binaries/mpv/ (Tauri "resource"). On Mac: the build machine's Homebrew ffmpeg,
+// ffprobe and mpv with their libraries (dylibbundler), in src-tauri/binaries/media/ (Tauri
+// "resource", Contents/Resources/media in the app). First: brew install ffmpeg mpv dylibbundler
 // Usage: node scripts/fetch-tools.mjs [--force] [--ytdlp-version=2024.03.10]
 // --ytdlp-version: an older yt-dlp release (for testing the updater; default: the latest)
 // Files go to src-tauri/binaries/ as <name>-<target-triple>[.exe], as Tauri externalBin expects.
@@ -49,7 +49,7 @@ async function get(url, tries = 4) {
       return Buffer.from(await res.arrayBuffer());
     } catch (e) {
       if (i >= tries) throw e;
-      console.log(`újrapróbálás (${i}/${tries - 1}): ${e.message}`);
+      console.log(`retrying (${i}/${tries - 1}): ${e.message}`);
       await new Promise((r) => setTimeout(r, 5000 * i));
     }
   }
@@ -62,13 +62,13 @@ function target(name) {
 
 async function fetchYtdlp() {
   const dir = join(outDir, "yt-dlp");
-  if (existsSync(join(dir, "VERSION")) && !force && !pinned) return console.log("megvan:", dir);
-  console.log("yt-dlp letöltése:", ytdlpAsset);
+  if (existsSync(join(dir, "VERSION")) && !force && !pinned) return console.log("already there:", dir);
+  console.log("downloading yt-dlp:", ytdlpAsset);
   const sums = (await get(YTDLP + "SHA2-256SUMS")).toString();
   const want = sums.split("\n").map((l) => l.trim().split(/\s+/)).find((p) => p[1] === ytdlpAsset)?.[0];
-  if (!want) throw new Error("a SHA2-256SUMS nem tartalmazza: " + ytdlpAsset);
+  if (!want) throw new Error("SHA2-256SUMS does not list " + ytdlpAsset);
   const data = await get(YTDLP + ytdlpAsset);
-  if (sha256(data) !== want) throw new Error("yt-dlp: hibás ellenőrzőösszeg");
+  if (sha256(data) !== want) throw new Error("yt-dlp: checksum mismatch");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const zip = join(outDir, "yt-dlp.zip");
@@ -83,14 +83,14 @@ async function fetchYtdlp() {
   }
   // the executable is always called yt-dlp(.exe), so the app looks in one place
   const exeName = readdirSync(dir).find((n) => /^yt-dlp/.test(n) && statSync(join(dir, n)).isFile());
-  if (!exeName) throw new Error("nincs yt-dlp a csomagban");
+  if (!exeName) throw new Error("no yt-dlp in the package");
   if (exeName !== "yt-dlp" + exe) renameSync(join(dir, exeName), join(dir, "yt-dlp" + exe));
   chmodSync(join(dir, "yt-dlp" + exe), 0o755);
   // the old single-file build is no longer needed
   rmSync(target("yt-dlp"), { force: true });
   const version = execFileSync(join(dir, "yt-dlp" + exe), ["--version"], { encoding: "utf8" }).trim();
   writeFileSync(join(dir, "VERSION"), version + "\n");
-  console.log("kész:", dir, version);
+  console.log("done:", dir, version);
 }
 
 function findFile(dir, name) {
@@ -106,7 +106,7 @@ function findFile(dir, name) {
 
 async function fetchFfmpeg() {
   if (mac) return; // on Mac collectMacMedia gathers it (sharing its libraries with mpv)
-  if (["ffmpeg", "ffprobe"].every((n) => existsSync(target(n))) && !force) return console.log("megvan: ffmpeg, ffprobe");
+  if (["ffmpeg", "ffprobe"].every((n) => existsSync(target(n))) && !force) return console.log("already there: ffmpeg, ffprobe");
   let url, sumUrl, archive;
   if (win) {
     // gyan.dev "essentials" build
@@ -121,12 +121,12 @@ async function fetchFfmpeg() {
     sumUrl = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/checksums.sha256";
     archive = name;
   }
-  console.log("ffmpeg letöltése:", url);
+  console.log("downloading ffmpeg:", url);
   const data = await get(url);
   const sums = (await get(sumUrl)).toString();
   const want = win ? sums.trim().split(/\s+/)[0]
     : sums.split("\n").map((l) => l.trim().split(/\s+/)).find((p) => p[1] === archive)?.[0];
-  if (!want || sha256(data) !== want.toLowerCase()) throw new Error("ffmpeg: hibás ellenőrzőösszeg");
+  if (!want || sha256(data) !== want.toLowerCase()) throw new Error("ffmpeg: checksum mismatch");
   const work = mkdtempSync(join(tmpdir(), "vr-ffmpeg-"));
   try {
     writeFileSync(join(work, archive), data);
@@ -134,10 +134,10 @@ async function fetchFfmpeg() {
     execFileSync("tar", ["-xf", archive], { cwd: work, stdio: "inherit" });
     for (const name of ["ffmpeg", "ffprobe"]) {
       const src = findFile(work, name + exe);
-      if (!src) throw new Error(`nincs ${name} a csomagban`);
+      if (!src) throw new Error(`no ${name} in the package`);
       copyFileSync(src, target(name));
       chmodSync(target(name), 0o755);
-      console.log("kész:", target(name));
+      console.log("done:", target(name));
     }
     // the license must be bundled too (GPL)
     const lic = findFile(work, "LICENSE.txt") || findFile(work, "LICENSE");
@@ -149,13 +149,13 @@ async function fetchFfmpeg() {
 
 async function fetchDeno() {
   const dest = target("deno");
-  if (existsSync(dest) && !force) return console.log("megvan:", dest);
+  if (existsSync(dest) && !force) return console.log("already there:", dest);
   const base = `https://github.com/denoland/deno/releases/latest/download/deno-${triple}.zip`;
-  console.log("deno letöltése:", base);
+  console.log("downloading deno:", base);
   const data = await get(base);
   const sumText = (await get(base + ".sha256sum")).toString();
   const want = sumText.match(/[0-9a-fA-F]{64}/)?.[0]?.toLowerCase();
-  if (!want || sha256(data) !== want) throw new Error("deno: hibás ellenőrzőösszeg");
+  if (!want || sha256(data) !== want) throw new Error("deno: checksum mismatch");
   const work = mkdtempSync(join(tmpdir(), "vr-deno-"));
   try {
     writeFileSync(join(work, "deno.zip"), data);
@@ -163,7 +163,7 @@ async function fetchDeno() {
     else execFileSync("tar", ["-xf", "deno.zip"], { cwd: work, stdio: "inherit" });
     copyFileSync(join(work, "deno" + exe), dest);
     chmodSync(dest, 0o755);
-    console.log("kész:", dest);
+    console.log("done:", dest);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -178,7 +178,7 @@ function apiHeaders() {
 async function fetchMpv() {
   if (mac) return collectMacMedia();
   const dir = join(outDir, "mpv");
-  if (existsSync(dir) && !force) return console.log("megvan:", dir);
+  if (existsSync(dir) && !force) return console.log("already there:", dir);
   rmSync(dir, { recursive: true, force: true });
   if (win) return fetchMpvWindows(dir);
   return collectMpvLinux(dir);
@@ -187,16 +187,16 @@ async function fetchMpv() {
 async function fetchMpvWindows(dir) {
   // the x86_64 asset of the latest release (the "-v3" variant only runs on newer CPUs)
   const res = await fetch("https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest", { headers: apiHeaders() });
-  if (!res.ok) throw new Error(`mpv kiadás: HTTP ${res.status}`);
+  if (!res.ok) throw new Error(`mpv release: HTTP ${res.status}`);
   const rel = await res.json();
   const asset = rel.assets.find((a) => /^mpv-x86_64-\d{8}-git-.*\.7z$/.test(a.name));
-  if (!asset) throw new Error("nincs mpv-x86_64 csomag a kiadásban");
-  console.log("mpv letöltése:", asset.name);
+  if (!asset) throw new Error("no mpv-x86_64 package in the release");
+  console.log("downloading mpv:", asset.name);
   const data = await get(asset.browser_download_url);
   // GitHub also reports the SHA-256 of uploaded assets ("digest")
   const want = asset.digest?.replace(/^sha256:/, "");
-  if (want && sha256(data) !== want.toLowerCase()) throw new Error("mpv: hibás ellenőrzőösszeg");
-  if (!want) console.log("figyelem: az mpv csomaghoz nincs ellenőrzőösszeg");
+  if (want && sha256(data) !== want.toLowerCase()) throw new Error("mpv: checksum mismatch");
+  if (!want) console.log("warning: the mpv package has no checksum");
   const work = mkdtempSync(join(tmpdir(), "vr-mpv-"));
   try {
     writeFileSync(join(work, "mpv.7z"), data);
@@ -207,7 +207,7 @@ async function fetchMpvWindows(dir) {
       execFileSync("7z", ["x", "-y", "mpv.7z"], { cwd: work, stdio: "inherit" });
     }
     const exePath = findFile(work, "mpv.exe");
-    if (!exePath) throw new Error("nincs mpv.exe a csomagban");
+    if (!exePath) throw new Error("no mpv.exe in the package");
     mkdirSync(dir, { recursive: true });
     const src = dirname(exePath);
     for (const f of readdirSync(src)) {
@@ -218,10 +218,10 @@ async function fetchMpvWindows(dir) {
       const sys = join(process.env.SystemRoot || "C:\\Windows", "System32", "vulkan-1.dll");
       if (existsSync(sys)) {
         copyFileSync(sys, join(dir, "vulkan-1.dll"));
-        console.log("vulkan-1.dll hozzáadva:", sys);
-      } else console.log("figyelem: nincs vulkan-1.dll, az mpv egyes gépeken nem indul el");
+        console.log("vulkan-1.dll added:", sys);
+      } else console.log("warning: no vulkan-1.dll, mpv will not start on some computers");
     }
-    console.log("kész:", dir, readdirSync(dir).join(", "));
+    console.log("done:", dir, readdirSync(dir).join(", "));
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -232,7 +232,7 @@ async function collectMpvLinux(dir) {
   try {
     mpv = execFileSync("sh", ["-c", "command -v mpv"], { encoding: "utf8" }).trim();
   } catch {
-    throw new Error("Linuxon a gépre telepített mpv kell a csomagoláshoz: sudo apt install mpv");
+    throw new Error("on Linux, packaging needs mpv installed on the machine: sudo apt install mpv");
   }
   const arch = triple.startsWith("aarch64") ? "aarch64" : "x86_64";
   const work = mkdtempSync(join(tmpdir(), "vr-mpv-"));
@@ -254,7 +254,7 @@ async function collectMpvLinux(dir) {
     for (const f of readdirSync(join(dir, "usr", "lib"))) {
       if (f.startsWith("libstdc++.so") || f.startsWith("libgcc_s.so")) rmSync(join(dir, "usr", "lib", f));
     }
-    console.log("kész:", dir, `(${readdirSync(join(dir, "usr", "lib")).length} könyvtár)`);
+    console.log("done:", dir, `(${readdirSync(join(dir, "usr", "lib")).length} libraries)`);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -281,19 +281,19 @@ function isMachO(path) {
 
 function collectMacMedia() {
   const dir = join(outDir, "media");
-  if (MAC_MEDIA.every((n) => existsSync(join(dir, n))) && !force) return console.log("megvan:", dir);
+  if (MAC_MEDIA.every((n) => existsSync(join(dir, n))) && !force) return console.log("already there:", dir);
   let prefix;
   try {
     prefix = sh("brew", ["--prefix"]).trim();
     sh("sh", ["-c", "command -v dylibbundler"]);
   } catch {
-    throw new Error("Macen a csomagoláshoz Homebrew kell, és benne: brew install ffmpeg mpv dylibbundler");
+    throw new Error("on Mac, packaging needs Homebrew with: brew install ffmpeg mpv dylibbundler");
   }
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(join(dir, "lib"), { recursive: true });
   for (const name of MAC_MEDIA) {
     const link = join(prefix, "bin", name);
-    if (!existsSync(link)) throw new Error(`nincs ${name} a Homebrew-ban: brew install ffmpeg mpv`);
+    if (!existsSync(link)) throw new Error(`no ${name} in Homebrew: brew install ffmpeg mpv`);
     copyFileSync(realpathSync(link), join(dir, name));
     chmodSync(join(dir, name), 0o755);
   }
@@ -312,9 +312,9 @@ function collectMacMedia() {
   for (const f of files) execFileSync("codesign", ["--force", "--sign", "-", f], { stdio: "ignore" });
   for (const name of MAC_MEDIA) {
     const flag = name === "mpv" ? "--version" : "-version";
-    console.log("kész:", name, sh(join(dir, name), [flag]).split("\n")[0]);
+    console.log("done:", name, sh(join(dir, name), [flag]).split("\n")[0]);
   }
-  console.log(`kész: ${dir} (${files.length - MAC_MEDIA.length} könyvtár)`);
+  console.log(`done: ${dir} (${files.length - MAC_MEDIA.length} libraries)`);
   checkMacMinimum(files);
   writeMacLicenses(dir, prefix);
 }
@@ -326,7 +326,7 @@ function collectMacMedia() {
 function addMoltenVk(dir, prefix) {
   const lib = join(prefix, "lib", "libMoltenVK.dylib");
   const icd = join(prefix, "etc", "vulkan", "icd.d", "MoltenVK_icd.json");
-  if (!existsSync(lib) || !existsSync(icd)) throw new Error("nincs MoltenVK a Homebrew-ban (az mpv függősége): brew install molten-vk");
+  if (!existsSync(lib) || !existsSync(icd)) throw new Error("no MoltenVK in Homebrew (an mpv dependency): brew install molten-vk");
   const dest = join(dir, "lib", "libMoltenVK.dylib");
   copyFileSync(realpathSync(lib), dest);
   chmodSync(dest, 0o755);
@@ -360,7 +360,7 @@ function checkMacSelfContained(files, prefix) {
       } else seen.add(r);
     }
   }
-  if (bad.length) throw new Error("a csomagolt programok még a gép könyvtáraira hivatkoznak:\n" + bad.join("\n"));
+  if (bad.length) throw new Error("the bundled programs still refer to libraries of the machine:\n" + bad.join("\n"));
 }
 
 // Homebrew builds for the build machine's macOS; the programs would not start on an older one.
@@ -374,11 +374,11 @@ function checkMacMinimum(files) {
   }
   const conf = JSON.parse(readFileSync(join(root, "src-tauri", "tauri.macos.conf.json"), "utf8"));
   const min = conf.bundle.macOS.minimumSystemVersion;
-  console.log(`a csomagolt programokhoz legalább macOS ${max} kell (az app minimuma: ${min})`);
+  console.log(`the bundled programs need at least macOS ${max} (the app's minimum: ${min})`);
   if (ver(max) > ver(min)) {
-    const msg = `a Homebrew-s programok macOS ${max}-hoz készültek, de az app ${min}-tól ígér működést: a build gép macOS-e (build.yml runs-on) és a minimumSystemVersion egyezzen`;
+    const msg = `the Homebrew programs were built for macOS ${max}, but the app promises to run from ${min}: the build machine's macOS (build.yml runs-on) and minimumSystemVersion must match`;
     if (process.env.CI) throw new Error(msg);
-    console.log("figyelem:", msg);
+    console.log("warning:", msg);
   }
 }
 
@@ -415,7 +415,7 @@ function writeMacLicenses(dir, prefix) {
     lines.push(`${formula} | ${version} | ${license} | ${f?.homepage || ""} | ${list.join(", ")}`);
   }
   writeFileSync(join(outDir, "mac-media-libraries.txt"), lines.join("\n") + "\n");
-  console.log(`kész: mac-media-libraries.txt (${formulae.size} Homebrew csomag)`);
+  console.log(`done: mac-media-libraries.txt (${formulae.size} Homebrew packages)`);
 }
 
 mkdirSync(outDir, { recursive: true });

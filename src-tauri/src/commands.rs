@@ -1,10 +1,10 @@
-//! Commands the UI can call (Tauri commands), grouped by topic.
+//! The commands the UI can call (Tauri commands), grouped by topic.
 //!
-//! Note: non-`async` commands run on the main (UI) thread. Anything that touches the disk or the
-//! network (maybe a slow or offline NAS) runs on a background thread via `blocking`, so the window
-//! never freezes.
+//! Important: commands that are not `async` run on the main (UI) thread. Anything that touches the
+//! disk or the network (even a slow or unreachable NAS) runs on a background thread through the
+//! `blocking` helper, so the window never freezes.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
@@ -16,9 +16,9 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use crate::settings::{self, Settings};
 use crate::state::AppState;
 use crate::{APP_VERSION, IS_DEV};
-use crate::{history, icon, lock, media, paths, player, queue, sponsor, system, tools, updater, window, ytdlp};
+use crate::{history, icon, lock, media, merge, paths, player, queue, sponsor, system, tools, updater, window, ytdlp};
 
-/// Slow work (disk, network) on a background thread.
+/// Slow work (touching the disk or network) on a background thread.
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())
 }
@@ -35,7 +35,7 @@ fn platform() -> &'static str {
 
 // ---------- startup, settings, window ----------
 
-/// Everything the UI needs at startup, in one call.
+/// Everything the UI needs to start, in one call.
 #[derive(Serialize)]
 pub struct Boot {
     version: &'static str,
@@ -118,11 +118,12 @@ pub fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
-/// Whether to ask before quitting: downloads are running or waiting and the user has not confirmed
-/// yet. The UI then asks (on the "quit-requested" event) and quit_app exits.
+/// Whether to ask before quitting: a download is running or waiting, and quitting was not confirmed
+/// yet. Then the UI asks (on the "quit-requested" event), and quit_app quits.
 pub fn should_ask_quit(app: &AppHandle) -> bool {
     let state = app.state::<AppState>();
-    if state.quit_ok.load(Ordering::SeqCst) || state.unfinished.load(Ordering::SeqCst) == 0 {
+    let busy = state.unfinished.load(Ordering::SeqCst) + state.merging.load(Ordering::SeqCst);
+    if state.quit_ok.load(Ordering::SeqCst) || busy == 0 {
         return false;
     }
     let _ = app.emit("quit-requested", ());
@@ -208,9 +209,9 @@ pub fn log_ui_error(message: String) {
     }
 }
 
-// ---------- fetching info and downloading ----------
+// ---------- fetching and downloading ----------
 
-/// Fetch the video info; yt-dlp's messages arrive on the `on_message` channel.
+/// Fetch the video's data; yt-dlp's messages come on the `on_message` channel.
 #[tauri::command]
 pub async fn fetch_info(app: AppHandle, fetch_id: String, url: String, on_message: Channel<String>) -> Result<ytdlp::VideoInfo, String> {
     blocking(move || {
@@ -237,6 +238,10 @@ pub async fn start_download(app: AppHandle, mut job: ytdlp::JobSpec, events: Cha
         let state = app.state::<AppState>();
         if !Path::new(&job.folder).is_dir() {
             return Err("folder".to_string());
+        }
+        // the name comes from the UI: it must not write outside the folder
+        if !crate::queue::basename_ok(&job.basename) {
+            return Err("basename".to_string());
         }
         if job.name_style.is_empty() {
             job.name_style = state.setting_str("name_style", "date_title");
@@ -273,6 +278,90 @@ pub async fn start_download(app: AppHandle, mut job: ytdlp::JobSpec, events: Cha
     .await?
 }
 
+// ---------- merge ----------
+
+/// The files' data for the merge dialog (in order; None: not video or audio).
+#[tauri::command]
+pub async fn merge_probe(paths: Vec<String>) -> Result<Vec<Option<merge::InputInfo>>, String> {
+    blocking(move || paths.iter().map(|p| merge::input_info(p)).collect()).await
+}
+
+/// What the merge will be (fast or re-encoding, size, format, error). Calculation only.
+#[tauri::command]
+pub fn merge_plan(inputs: Vec<merge::InputInfo>, scale: String, fade: bool) -> merge::Plan {
+    merge::plan(&inputs, &scale, fade)
+}
+
+/// Merge events for the UI.
+#[derive(Serialize, Clone)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MergeEvent {
+    Progress { pct: f64 },
+    /// the reasons when re-encoding (empty for a fast merge)
+    Plan { copy: bool, reasons: Vec<String> },
+    Done { path: String, size: Option<u64>, duration: f64, thumb: Option<String> },
+    Error { message: String },
+    Cancelled,
+}
+
+/// Start a merge on a background thread; events come on the channel. `thumb`: thumbnail of the
+/// merged file (the first video's); if missing, made from a frame of the merged file.
+#[tauri::command]
+pub fn start_merge(app: AppHandle, spec: merge::MergeSpec, thumb: Option<String>, events: Channel<MergeEvent>) {
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        state.merging.fetch_add(1, Ordering::SeqCst);
+        let progress = |pct: f64| {
+            let _ = events.send(MergeEvent::Progress { pct });
+        };
+        let on_plan = |p: &merge::Plan| {
+            let _ = events.send(MergeEvent::Plan { copy: p.copy, reasons: p.reasons.clone() });
+        };
+        let event = match merge::run(&spec, &state.running, &on_plan, &progress) {
+            Ok(done) => {
+                let size = std::fs::metadata(&done.path).ok().map(|m| m.len());
+                let thumb = thumb.or_else(|| {
+                    let p = sponsor::probe(&done.path)?;
+                    history::frame_thumb(&done.path, &p)
+                });
+                MergeEvent::Done { path: done.path.to_string_lossy().into_owned(), size, duration: done.duration, thumb }
+            }
+            Err(e) if e == "cancelled" => MergeEvent::Cancelled,
+            Err(message) => MergeEvent::Error { message },
+        };
+        state.merging.fetch_sub(1, Ordering::SeqCst);
+        let _ = events.send(event);
+    });
+}
+
+/// Download outputs (these can be merged parts).
+const PART_EXTS: [&str; 7] = ["mp4", "mkv", "webm", "mov", "m4v", "mp3", "m4a"];
+
+/// Merge while downloading (if the separate videos were not asked for): delete the parts with the
+/// subtitle files next to them, after a successful merge. Deletes existing files only. Returns the
+/// number of deleted files.
+#[tauri::command]
+pub async fn delete_merge_parts(paths: Vec<String>) -> Result<usize, String> {
+    blocking(move || {
+        let mut n = 0;
+        for p in &paths {
+            let path = Path::new(p);
+            // only downloaded video and audio files can be deleted this way (never other files)
+            let media = path
+                .extension()
+                .is_some_and(|e| PART_EXTS.contains(&e.to_string_lossy().to_lowercase().as_str()));
+            if media && path.is_file() && std::fs::remove_file(path).is_ok() {
+                n += 1;
+                if let (Some(dir), Some(stem)) = (path.parent(), path.file_stem()) {
+                    media::delete_subtitle_files(dir, &stem.to_string_lossy());
+                }
+            }
+        }
+        n
+    })
+    .await
+}
+
 /// Cancel (fetch or download).
 #[tauri::command]
 pub fn cancel(state: State<'_, AppState>, id: String) {
@@ -304,6 +393,11 @@ pub fn save_queue(jobs: Vec<Value>) {
 #[tauri::command]
 pub async fn delete_partial(folder: String, basename: String, subs: bool) -> Result<usize, String> {
     blocking(move || {
+        // with an empty or bad name the pattern would match other files in the folder: delete
+        // nothing
+        if !crate::queue::basename_ok(&basename) {
+            return 0;
+        }
         let folder = Path::new(&folder);
         let mut n = media::delete_partial_files(folder, &basename);
         if subs {
@@ -410,6 +504,166 @@ pub async fn history_check(app: AppHandle) -> Result<HistoryCheck, String> {
     .await
 }
 
+/// New location of an entry's file ("Set location…"). Errors: "missing" (the chosen file is gone),
+/// "duplicate" (the file already belongs to another entry), "entry" (no such entry).
+#[tauri::command]
+pub async fn history_relink(app: AppHandle, id: String, path: String) -> Result<Vec<Value>, String> {
+    blocking(move || {
+        if !Path::new(&path).is_file() {
+            return Err("missing".to_string());
+        }
+        let state = app.state::<AppState>();
+        let snapshot = state.history.lock().unwrap().clone();
+        let pos = snapshot.iter().position(|e| e.get("id").and_then(Value::as_str) == Some(id.as_str())).ok_or("entry")?;
+        let other = snapshot.iter().any(|e| {
+            e.get("path").and_then(Value::as_str) == Some(path.as_str()) && e.get("id").and_then(Value::as_str) != Some(id.as_str())
+        });
+        if other {
+            return Err("duplicate".to_string());
+        }
+        // get the duration (ffprobe) without the lock, then write it into the fresh list
+        let mut entry = snapshot[pos].clone();
+        history::relink(&mut entry, Path::new(&path));
+        let mut h = state.history.lock().unwrap();
+        if let Some(e) = h.iter_mut().find(|e| e.get("id").and_then(Value::as_str) == Some(id.as_str())) {
+            *e = entry;
+            history::save(&h);
+        }
+        Ok(h.clone())
+    })
+    .await?
+}
+
+/// The result for the UI: the search data and the updated list.
+#[derive(Serialize)]
+pub struct HistoryScan {
+    result: history::ScanResult,
+    history: Vec<Value>,
+}
+
+/// Search a folder with its subfolders for missing files; entries are updated with the
+/// (unambiguous) files found. Progress: number of folders checked.
+#[tauri::command]
+pub async fn history_scan(app: AppHandle, dir: String, on_progress: Channel<usize>) -> Result<HistoryScan, String> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let snapshot = state.history.lock().unwrap().clone();
+        let wanted = history::Wanted::from_history(&snapshot, |p| Path::new(p).exists());
+        let taken: HashSet<String> = snapshot
+            .iter()
+            .filter_map(|e| e.get("path")?.as_str())
+            .filter(|p| Path::new(p).exists())
+            .map(String::from)
+            .collect();
+        history::SCAN_CANCEL.store(false, Ordering::Relaxed);
+        let mut last = std::time::Instant::now();
+        let result = history::scan_folder(Path::new(&dir), &wanted, &taken, &history::SCAN_CANCEL, |n| {
+            if last.elapsed().as_millis() >= 150 {
+                last = std::time::Instant::now();
+                let _ = on_progress.send(n);
+            }
+        });
+        // data of the found files (size, duration) without the lock, then write them into the fresh
+        // list
+        let mut updated: HashMap<String, Value> = HashMap::new();
+        for (id, path) in &result.found {
+            if let Some(e) = snapshot.iter().find(|e| e.get("id").and_then(Value::as_str) == Some(id.as_str())) {
+                let mut e = e.clone();
+                history::relink(&mut e, Path::new(path));
+                updated.insert(id.clone(), e);
+            }
+        }
+        let mut h = state.history.lock().unwrap();
+        if !updated.is_empty() {
+            for e in h.iter_mut() {
+                if let Some(new) = e.get("id").and_then(Value::as_str).and_then(|id| updated.get(id)) {
+                    *e = new.clone();
+                }
+            }
+            history::save(&h);
+        }
+        HistoryScan { result, history: h.clone() }
+    })
+    .await
+}
+
+/// The result of "Add video…".
+#[derive(Serialize)]
+pub struct AddLocal {
+    history: Vec<Value>,
+    /// ids of the new entries
+    added: Vec<String>,
+    /// were already in the Library
+    already: Vec<String>,
+    /// not video or audio (or not readable)
+    failed: Vec<String>,
+    /// number of old entries removed because of the Library size
+    dropped: usize,
+}
+
+/// Add files to the Library (no download). ffprobe and thumbnail for each file; progress: (done,
+/// total). Error ("disabled") if the Library is turned off.
+#[tauri::command]
+pub async fn history_add_local(app: AppHandle, paths: Vec<String>, on_progress: Channel<(usize, usize)>) -> Result<AddLocal, String> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let cap = state.history_cap();
+        if cap == Some(0) {
+            return Err("disabled".to_string());
+        }
+        let known: HashSet<String> = state.history.lock().unwrap().iter().filter_map(|e| Some(e.get("path")?.as_str()?.to_string())).collect();
+        let mut seen = HashSet::new();
+        let (mut entries, mut already, mut failed) = (Vec::new(), Vec::new(), Vec::new());
+        let now = history::now_iso();
+        for (i, path) in paths.iter().enumerate() {
+            let _ = on_progress.send((i, paths.len()));
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            if known.contains(path) {
+                already.push(path.clone());
+            } else if !Path::new(path).is_file() {
+                failed.push(path.clone());
+            } else {
+                match history::local_entry(Path::new(path), &now) {
+                    Ok(e) => entries.push(e),
+                    Err(_) => failed.push(path.clone()),
+                }
+            }
+        }
+        let _ = on_progress.send((paths.len(), paths.len()));
+        let mut h = state.history.lock().unwrap();
+        let before = h.len();
+        let mut added = Vec::new();
+        // in reverse order, so the first chosen ends up on top
+        for mut e in entries.into_iter().rev() {
+            let id = history::new_entry_id();
+            e["id"] = json!(id);
+            *h = history::add_entry(&h, e, None);
+            added.push(id);
+        }
+        added.reverse();
+        let total = h.len();
+        if let Some(n) = cap {
+            h.truncate(n);
+        }
+        // of the removed ones, the ones just added do not count (they are at the front)
+        let dropped = total.saturating_sub(h.len()).min(before);
+        if !added.is_empty() {
+            history::save(&h);
+            history::prune_thumbs(&h, &history::thumb_dir());
+        }
+        Ok(AddLocal { history: h.clone(), added, already, failed, dropped })
+    })
+    .await?
+}
+
+/// Stop the running search.
+#[tauri::command]
+pub fn history_scan_cancel() {
+    history::SCAN_CANCEL.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Download the thumbnail and save it to thumbs/; returns the file name.
 #[tauri::command]
 pub async fn save_thumb(url: String) -> Result<Option<String>, String> {
@@ -418,7 +672,7 @@ pub async fn save_thumb(url: String) -> Result<Option<String>, String> {
 
 // ---------- playback ----------
 
-/// Player volume and saved window position (if it is visible on screen).
+/// The player's volume and the saved window position (if it is on screen).
 fn player_prefs(app: &AppHandle, audio: bool) -> (f64, Option<String>) {
     let state = app.state::<AppState>();
     let (volume, geometry) = {
@@ -542,9 +796,9 @@ pub async fn default_player_name(path: String) -> Result<Option<String>, String>
     blocking(move || player::default_player_name(&path)).await
 }
 
-// ---------- yt-dlp and deno updates ----------
+// ---------- updating yt-dlp and deno ----------
 
-/// Latest release of an updatable tool (yt-dlp, deno).
+/// The latest release of an updatable tool (yt-dlp, deno).
 #[derive(serde::Serialize)]
 pub struct ToolLatest {
     /// the latest version ("" if the lookup failed)

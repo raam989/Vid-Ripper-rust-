@@ -30,6 +30,42 @@ fn int(v: Option<&Value>) -> Option<i64> {
     v.and_then(Value::as_i64)
 }
 
+/// The merge group (merge while downloading): the group's data and the parts already finished, so
+/// it comes together again after a restart. None if invalid. The Python version does not know it
+/// (there it is lost, the download still continues).
+fn clean_merge_group(v: Option<&Value>) -> Option<Value> {
+    let g = v?.as_object()?;
+    let id = g.get("id")?.as_str().filter(|s| !s.is_empty() && s.len() <= 60)?;
+    let name: String = g.get("name")?.as_str()?.chars().take(200).collect();
+    let fade = g.get("fade").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 5.0);
+    let total = int(g.get("total")).filter(|n| (1..=1000).contains(n))?;
+    let index = int(g.get("index")).filter(|n| (0..total).contains(n))?;
+    let parts: Vec<Value> = g
+        .get("parts")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .take(1000)
+                .filter_map(|p| {
+                    let i = int(p.get("index")).filter(|n| (0..total).contains(n))?;
+                    let path = p.get("path")?.as_str().filter(|s| !s.is_empty())?;
+                    let title: String = p.get("title").and_then(Value::as_str).unwrap_or("").chars().take(300).collect();
+                    let opt = |k: &str| p.get(k).filter(|v| v.is_string()).cloned().unwrap_or(Value::Null);
+                    Some(json!({"index": i, "path": path, "title": title, "thumb": opt("thumb"), "entry_id": opt("entry_id")}))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(json!({"id": id, "name": name, "keep": g.get("keep") == Some(&Value::Bool(true)), "fade": fade,
+        "total": total, "index": index, "parts": parts}))
+}
+
+/// Whether the file name (without extension) is valid: not empty, no folder separator, and not
+/// starting with a dot (so no "../" either). Checked when a download starts and when deleting.
+pub fn basename_ok(base: &str) -> bool {
+    !base.is_empty() && !base.contains('/') && !base.contains('\\') && !base.starts_with('.')
+}
+
 /// Validate a saved download. None if the data is bad or the target folder is gone. The output
 /// always has all keys, in the same order as the Python version.
 pub fn job_from_dict(data: &Value) -> Option<Value> {
@@ -37,11 +73,7 @@ pub fn job_from_dict(data: &Value) -> Option<Value> {
     let url = d.get("url")?.as_str()?;
     let folder = d.get("folder")?.as_str()?;
     let base = d.get("basename")?.as_str()?;
-    let base_ok = !base.is_empty()
-        && !base.contains('/')
-        && !base.contains(std::path::MAIN_SEPARATOR)
-        && !base.starts_with('.');
-    if !is_http(d.get("url")) || !Path::new(folder).is_dir() || !base_ok {
+    if !is_http(d.get("url")) || !Path::new(folder).is_dir() || !basename_ok(base) {
         return None;
     }
     let height = int(d.get("height"));
@@ -104,6 +136,10 @@ pub fn job_from_dict(data: &Value) -> Option<Value> {
     out.insert("lazy".into(), json!(d.get("lazy") == Some(&Value::Bool(true))));
     out.insert("sub_pref".into(), sub_pref);
     out.insert("referer".into(), referer);
+    // a new key of the Rust version (only if present): merge after downloading
+    if let Some(g) = clean_merge_group(d.get("merge_group")) {
+        out.insert("merge_group".into(), g);
+    }
     Some(Value::Object(out))
 }
 
@@ -154,6 +190,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fajlnev_ellenorzes() {
+        assert!(basename_ok("2026_12_15_Cim_1080p"));
+        for bad in ["", "../a", "a/b", "a\\b", ".rejtett", ".."] {
+            assert!(!basename_ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
     fn sor_oda_vissza() {
         // Python tests: test_queue_roundtrip / test_queue_rejects_bad_data
         let dir = tempfile::tempdir().unwrap();
@@ -173,5 +217,26 @@ mod tests {
         assert!(job_from_dict(&json!({"url": "https://x", "folder": folder, "basename": "../a"})).is_none());
         assert!(job_from_dict(&json!({"url": "https://x", "folder": folder, "basename": ".a"})).is_none());
         assert!(job_from_dict(&json!("szöveg")).is_none());
+    }
+
+    #[test]
+    fn osszefuzesi_csoport() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().to_string_lossy().into_owned();
+        let job = json!({"url": "https://x.y/v", "folder": folder, "basename": "a",
+            "merge_group": {"id": "g1", "name": "Lista (egyben)", "keep": false, "fade": 9, "total": 3, "index": 2,
+                "parts": [{"index": 0, "path": "/a.mp4", "title": "A", "thumb": "0123456789abcdef.jpg", "entry_id": "000000000001"},
+                          {"index": 7, "path": "/b.mp4"}, {"index": 1, "path": ""}]}});
+        let g = &job_from_dict(&job).unwrap()["merge_group"];
+        assert_eq!(g["fade"], 5.0);
+        assert_eq!(g["index"], 2);
+        assert_eq!(g["parts"].as_array().unwrap().len(), 1);
+        assert_eq!(g["parts"][0]["entry_id"], "000000000001");
+        // invalid group: the download stays, only without a group
+        let bad = json!({"url": "https://x.y/v", "folder": folder, "basename": "a", "merge_group": {"id": "g", "total": 2, "index": 5, "name": "x"}});
+        assert!(job_from_dict(&bad).unwrap().get("merge_group").is_none());
+        // without a group there is no such key at all (the Python format is unchanged)
+        let plain = json!({"url": "https://x.y/v", "folder": folder, "basename": "a"});
+        assert!(job_from_dict(&plain).unwrap().get("merge_group").is_none());
     }
 }
